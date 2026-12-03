@@ -3,6 +3,18 @@ import type { Repo, User } from '../db/repo.js';
 import type { Services } from '../integrations/index.js';
 import type { LLMProvider } from '../llm/index.js';
 import type { Logger } from '../logger.js';
+import type { SettingGroup } from '../settings/registry.js';
+import type { SettingsPatch, SettingView } from '../settings/store.js';
+
+/** Read and change the app's settings at runtime (same store as the web UI). */
+export interface SettingsControl {
+  groups: SettingGroup[];
+  view(): SettingView[];
+  /** Validates a patch without saving it. */
+  preview(patch: SettingsPatch): { ok: true; config: Config } | { ok: false; error: string };
+  /** Saves a patch and applies it to the running components. */
+  update(patch: SettingsPatch): { ok: true; changed: string[] } | { ok: false; error: string };
+}
 
 /** Transport for outgoing messages (WhatsApp, console, ...). */
 export interface Messenger {
@@ -19,6 +31,8 @@ export interface AppContext {
   llm: LLMProvider;
   messenger: Messenger;
   logger: Logger;
+  /** Missing in tests and tools that run without the settings store. */
+  settings?: SettingsControl;
   /** Queue a system event for a user; the agent writes a message to them about it. */
   dispatchEvent(userId: number, eventText: string): void;
 }

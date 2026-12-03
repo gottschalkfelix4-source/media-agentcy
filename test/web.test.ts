@@ -399,6 +399,61 @@ test('admin chat can create tickets for itself and for users', async () => {
   assert.match(t.actions, /Vom Admin angelegt/);
 });
 
+test('autonomous mode: the user agent must look into a problem before escalating, minor cases do not ping the admin', async () => {
+  const { escalateToAdmin } = await import('../src/agent/userTools.js');
+  const mia = app.repo.createUser('4915100000044', { display_name: 'Mia', status: 'active' });
+  const turn = { startedAt: Date.now(), sent: [], tools: [] as string[] };
+  const tctx = { ...app.ctx, user: mia, isAdmin: false, turn } as never;
+  const args = { summary: 'Untertitel fehlen', diagnosis: '-', triedSoFar: '-', severity: 'normal' };
+  await assert.rejects(escalateToAdmin.run(args as never, tctx), /Noch nichts selbst versucht/);
+  // things only a human can solve go through right away
+  const human = (await escalateToAdmin.run({ ...args, summary: 'Passwort vergessen', needsHuman: 'Konto' } as never, tctx)) as { ticketId: number };
+  assert.equal(app.repo.getTicket(human.ticketId)!.status, 'escalated');
+
+  const before = sent.length;
+  turn.tools.push('diagnose_media');
+  const low = (await escalateToAdmin.run({ ...args, severity: 'low' } as never, tctx)) as { ticketId: number; note: string };
+  assert.equal(app.repo.getTicket(low.ticketId)!.status, 'escalated');
+  assert.match(low.note, /keine Eilmeldung/);
+  assert.equal(sent.length, before, 'low severity only lands as a ticket');
+
+  const prev = config.AUTONOMY;
+  config.AUTONOMY = 'cautious';
+  try {
+    turn.tools.length = 0;
+    await escalateToAdmin.run(args as never, tctx);
+  } finally {
+    config.AUTONOMY = prev;
+  }
+});
+
+test('admin chat reads and changes settings, secrets stay hidden, invalid values are refused', async () => {
+  const { adminTools } = await import('../src/agent/adminTools.js');
+  const tool = (name: string) => {
+    const t = adminTools.find((x) => x.name === name)!;
+    return (a: unknown) => t.run(t.schema.parse(a) as never, { ...app.ctx, user: app.repo.findUser(ADMIN)!, isAdmin: true, turn: { startedAt: Date.now(), sent: [] } } as never);
+  };
+  const overview = JSON.stringify(await tool('list_settings')({}));
+  assert.match(overview, /REQUESTS_PER_DAY=/);
+  const llm = JSON.stringify(await tool('list_settings')({ group: 'llm' }));
+  assert.match(llm, /LLM_API_KEY/);
+  assert.doesNotMatch(llm, /sk-secret-value/, 'secret values are never shown');
+
+  const res = (await tool('update_settings')({ values: { REQUESTS_PER_DAY: '15', ADMIN_PROMPT_EXTRA: 'Antworte kurz.' } })) as { changed: string[] };
+  assert.deepEqual(res.changed.sort(), ['ADMIN_PROMPT_EXTRA', 'REQUESTS_PER_DAY']);
+  assert.equal(config.REQUESTS_PER_DAY, 15);
+  assert.equal(app.settings.view().find((s) => s.key === 'REQUESTS_PER_DAY')!.value, '15', 'same store as the settings page');
+  const { adminSystemPrompt } = await import('../src/agent/prompts.js');
+  assert.match(adminSystemPrompt(config, app.ctx.services, app.repo, app.repo.findUser(ADMIN)!), /Antworte kurz\./);
+
+  await assert.rejects(tool('update_settings')({ values: { DIGEST_HOUR: '30' } }), /DIGEST_HOUR/);
+  await assert.rejects(tool('update_settings')({ values: { HTTP_PORT: '1' } }), /Umgebungsvariable/);
+  await tool('update_settings')({ values: { REQUESTS_PER_DAY: null, ADMIN_PROMPT_EXTRA: null } });
+  assert.equal(config.REQUESTS_PER_DAY, 10);
+
+  await assert.rejects(tool('service_api')({ service: 'sonarr', path: '/../../etc' }), /\.\./);
+});
+
 test('user problems always get a ticket, even when the model skips report_problem', async () => {
   const { checkPlayback, diagnoseMedia } = await import('../src/agent/userTools.js');
   const { ensureTicket, resolveRequestTickets } = await import('../src/agent/tickets.js');
@@ -454,7 +509,7 @@ test('Hermes: serious escalation is handed off signed, the callback resolves the
   });
   try {
     const user = app.repo.createUser('4915100000088', { display_name: 'Tom', status: 'active' });
-    const tctx = { ...app.ctx, user, isAdmin: false, turn: { startedAt: Date.now(), sent: [] } };
+    const tctx = { ...app.ctx, user, isAdmin: false, turn: { startedAt: Date.now(), sent: [], tools: ['check_server'] } };
     const escalate = (severity: string, summary: string) =>
       escalateToAdmin.run({ summary, diagnosis: 'Jellyfin antwortet mit 502', triedSoFar: 'Ping', severity } as never, tctx as never) as Promise<{ ticketId: number; note: string }>;
 

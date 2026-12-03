@@ -6,6 +6,8 @@ import {
   LayoutDashboard,
   LifeBuoy,
   LogOut,
+  Maximize2,
+  MessageCircle,
   Menu,
   Moon,
   ScrollText,
@@ -18,6 +20,7 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, queryClient, type Overview } from '../api';
 import { Link, useLocation } from '../router';
+import { AgentChat } from './AgentChat';
 import { Dot, IconButton, cx, type Tone } from './ui';
 
 const NAV = [
@@ -64,6 +67,49 @@ function ThemeToggle() {
     <IconButton label={theme === 'dark' ? 'Helles Design' : 'Dunkles Design'} onClick={toggle}>
       {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
     </IconButton>
+  );
+}
+
+/** Chat with the admin agent from any page (e.g. "change this setting" while looking at the settings). */
+function ChatPanel({ botName }: { botName: string }) {
+  const [open, setOpen] = useState(() => sessionStorage.getItem('chatPanel') === 'open');
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    try {
+      sessionStorage.setItem('chatPanel', next ? 'open' : 'closed');
+    } catch {
+      // storage unavailable – panel state just won't persist
+    }
+  };
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => toggle(true)}
+        aria-label={`Mit ${botName} chatten`}
+        title={`Mit ${botName} chatten`}
+        className="fixed right-5 bottom-5 z-40 flex size-12 items-center justify-center rounded-full bg-accent text-on-accent shadow-lg transition-transform hover:scale-105"
+      >
+        <MessageCircle className="size-5.5" />
+      </button>
+    );
+  }
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-40 flex h-[85vh] flex-col overflow-hidden border border-line bg-surface shadow-2xl sm:inset-x-auto sm:right-5 sm:bottom-5 sm:h-[min(640px,calc(100vh-6rem))] sm:w-[420px] sm:rounded-xl">
+      <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+        <span className="flex size-7 items-center justify-center rounded-lg bg-accent text-on-accent">
+          <Bot className="size-4" />
+        </span>
+        <span className="flex-1 text-[13px] font-semibold text-fg">{botName}</span>
+        <Link to="/console" onClick={() => toggle(false)} className="rounded-lg p-1.5 text-fg-3 hover:bg-surface-2 hover:text-fg" title="Groß öffnen">
+          <Maximize2 className="size-4" />
+        </Link>
+        <IconButton label="Chat schließen" onClick={() => toggle(false)}>
+          <X className="size-4" />
+        </IconButton>
+      </div>
+      <AgentChat compact className="flex-1" />
+    </div>
   );
 }
 
@@ -187,6 +233,7 @@ export function Layout({ botName, live, children }: { botName: string; live: boo
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 lg:px-8">{children}</main>
       </div>
+      {path !== '/console' && <ChatPanel botName={botName} />}
     </div>
   );
 }

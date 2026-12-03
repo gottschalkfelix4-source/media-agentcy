@@ -251,7 +251,7 @@ test('user reports a broken file → auto-fix replace, admin FYI, follow-up when
 
 test('escalation reaches admin and lands in admin chat history', async () => {
   script.push(
-    call('escalate_to_admin', { summary: 'Login geht nicht', diagnosis: 'Konto evtl. deaktiviert', triedSoFar: 'nichts', severity: 'high' }),
+    call('escalate_to_admin', { summary: 'Login geht nicht', diagnosis: 'Konto evtl. deaktiviert', triedSoFar: 'nichts', severity: 'high', needsHuman: 'Login/Konto' }),
     say('Ich habe Felix informiert.'),
   );
   const before = sent.length;

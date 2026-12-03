@@ -10,7 +10,7 @@ export interface ToolContext extends AppContext {
    * The current agent run: when it started and what tools sent to the user meanwhile (stored in the chat
    * history). quiet = web console, tools must not message the user's WhatsApp.
    */
-  turn: { startedAt: number; sent: string[]; quiet?: boolean };
+  turn: { startedAt: number; sent: string[]; quiet?: boolean; /** Tools called so far in this run. */ tools?: string[] };
 }
 
 export interface Tool<S extends z.ZodObject = z.ZodObject> {
@@ -44,6 +44,7 @@ export async function executeTool(tools: Tool[], name: string, rawArgs: string, 
   } catch {
     return JSON.stringify({ error: 'Argumente sind kein gültiges JSON' });
   }
+  ctx.turn.tools?.push(name);
   const args = tool.schema.safeParse(parsedJson);
   if (!args.success) return JSON.stringify({ error: 'Ungültige Argumente', details: z.prettifyError(args.error) });
   try {

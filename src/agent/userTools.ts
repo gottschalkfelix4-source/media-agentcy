@@ -366,10 +366,12 @@ export const fixMedia = defineTool({
 - replace_file: aktuelle Datei löschen und neue Version suchen (defekte Datei, Abbrüche, falsche Sprache, Ton asynchron, sehr schlechte Qualität). Nur EINMAL pro Ticket.
 - search_missing: fehlende Datei/Folgen suchen lassen.
 - rescan: Radarr/Sonarr + Mediaserver-Bibliothek neu einlesen (Titel fehlt in App obwohl Datei da).
-- refresh_metadata: Metadaten/Poster in Jellyfin/Plex neu laden (falsches Bild/Titel/Beschreibung).`,
+- refresh_metadata: Metadaten/Poster in Jellyfin/Plex neu laden (falsches Bild/Titel/Beschreibung).
+- retry_download: hängenden oder fehlerhaften Download (queueIds aus check_downloads/diagnose_media) abbrechen, Release sperren und automatisch eine andere Version suchen lassen.`,
   schema: z.object({
     ticketId: z.number().int().optional().describe('Ticket aus report_problem/diagnose_media (fehlt es, legt das System eins an)'),
-    action: z.enum(['replace_file', 'search_missing', 'rescan', 'refresh_metadata']),
+    action: z.enum(['replace_file', 'search_missing', 'rescan', 'refresh_metadata', 'retry_download']),
+    queueIds: z.array(z.number().int()).max(30).optional().describe('queueId aus check_downloads (für retry_download)'),
     type: mediaType,
     arrId: z.number().int().optional().describe('radarrId bzw. sonarrId'),
     episodeIds: z.array(z.number().int()).max(30).optional().describe('Sonarr episodeIds (für Folgen)'),
@@ -454,6 +456,24 @@ export const fixMedia = defineTool({
         result = r;
         break;
       }
+      case 'retry_download': {
+        const arr = a.type === 'movie' ? radarr : sonarr;
+        if (!arr) throw new ToolError(`${a.type === 'movie' ? 'Radarr' : 'Sonarr'} nicht konfiguriert`);
+        if (!a.queueIds?.length) throw new ToolError('queueIds angeben (aus check_downloads)');
+        if (!ctx.isAdmin && !a.arrId) throw new ToolError('arrId angeben (radarrId/sonarrId aus diagnose_media)');
+        const queue = await arr.queue(a.arrId);
+        const known = new Set(queue.map((q) => q.queueId));
+        const unknown = a.queueIds.filter((id) => !known.has(id));
+        if (unknown.length) throw new ToolError(`Diese Downloads gibt es${a.arrId ? ' für diesen Titel' : ''} nicht (mehr): ${unknown.join(', ')}. check_downloads erneut aufrufen.`);
+        const r: Record<number, unknown> = {};
+        for (const id of a.queueIds) r[id] = await safe(() => arr.removeFromQueue(id).then(() => 'abgebrochen, neue Suche läuft'));
+        if (a.arrId && a.type === 'movie') ctx.repo.addWatch({ user_id: ctx.user.id, ticket_id: ticket?.id ?? null, kind: 'radarr_movie', ref: { movieId: a.arrId }, label: a.label });
+        if (a.arrId && a.type === 'tv' && a.episodeIds?.length) {
+          ctx.repo.addWatch({ user_id: ctx.user.id, ticket_id: ticket?.id ?? null, kind: 'sonarr_episodes', ref: { seriesId: a.arrId, episodeIds: a.episodeIds }, label: a.label });
+        }
+        result = r;
+        break;
+      }
       case 'refresh_metadata': {
         const r: Record<string, unknown> = {};
         if (a.jellyfinItemId && jellyfin) r.jellyfin = await safe(() => jellyfin.refreshItem(a.jellyfinItemId!));
@@ -469,7 +489,7 @@ export const fixMedia = defineTool({
     ctx.repo.logAction(ctx.user.id, ticket?.id ?? null, a.action, { label: a.label, reason: a.reason, arrId: a.arrId });
     if (ticket) {
       ctx.repo.appendTicketAction(ticket.id, `${a.action}: ${a.label}`, a.reason);
-      if (a.action === 'replace_file' || a.action === 'search_missing') ctx.repo.updateTicket(ticket.id, { status: 'auto_fixing' });
+      if (a.action === 'replace_file' || a.action === 'search_missing' || a.action === 'retry_download') ctx.repo.updateTicket(ticket.id, { status: 'auto_fixing' });
     }
     if (!ctx.isAdmin && ctx.config.ADMIN_NOTIFY_AUTOFIX && a.action === 'replace_file') {
       void notifyAdmins(
@@ -481,12 +501,15 @@ export const fixMedia = defineTool({
       ok: true,
       result,
       note:
-        a.action === 'replace_file' || a.action === 'search_missing'
+        a.action === 'replace_file' || a.action === 'search_missing' || a.action === 'retry_download'
           ? 'Suche läuft. Der Nutzer wird automatisch benachrichtigt, sobald eine neue Datei da ist.'
           : undefined,
     };
   },
 });
+
+/** Tools that count as "looked into it yourself" before escalating. */
+const INVESTIGATION_TOOLS = new Set(['check_server', 'diagnose_media', 'check_downloads', 'check_playback', 'check_request', 'request_fix', 'fix_media', 'service_status', 'check_library']);
 
 export const escalateToAdmin = defineTool({
   name: 'escalate_to_admin',
@@ -500,10 +523,23 @@ export const escalateToAdmin = defineTool({
     severity: z
       .enum(['low', 'normal', 'high', 'critical'])
       .describe('high = etwas Wichtiges geht für den Nutzer gar nicht mehr (Streaming, Login, App verbindet nicht); critical = betrifft vermutlich alle'),
+    needsHuman: z
+      .string()
+      .optional()
+      .describe('Nur ausfüllen, wenn das grundsätzlich nur ein Mensch lösen kann (Konto/Passwort/Rechte, Hardware, Speicher voll, Nutzer will ausdrücklich den Admin, Beschwerde): kurz warum'),
   }),
   async run(a, ctx) {
     let ticket = a.ticketId ? ctx.repo.getTicket(a.ticketId) : undefined;
     if (ticket && !ctx.isAdmin && ticket.user_id !== ctx.user.id) ticket = undefined;
+    if (!ctx.isAdmin && ctx.config.AUTONOMY === 'autonomous' && !a.needsHuman && a.severity !== 'critical') {
+      const tried = ticket ? (JSON.parse(ticket.actions) as unknown[]).length : 0;
+      const checked = ctx.turn.tools?.some((t) => INVESTIGATION_TOOLS.has(t));
+      if (!tried && !checked) {
+        throw new ToolError(
+          'Noch nichts selbst versucht. Erst untersuchen (check_server, diagnose_media, check_downloads, check_playback, check_request) und eine passende Lösung ausprobieren (fix_media, request_fix). Eskaliere erst, wenn das nicht reicht, oder setze needsHuman, wenn nur ein Mensch es lösen kann.',
+        );
+      }
+    }
     if (!ticket) {
       ticket = ctx.repo.createTicket({
         user_id: ctx.user.id,
@@ -516,6 +552,10 @@ export const escalateToAdmin = defineTool({
     ctx.repo.updateTicket(ticket.id, { status: 'escalated', severity: a.severity, diagnosis: a.diagnosis });
     ctx.repo.appendTicketAction(ticket.id, 'escalated', a.triedSoFar);
     const hermes = hermesAuto(ctx.config, a.severity) ? await handToHermes(ctx, { ticket: ctx.repo.getTicket(ticket.id)! }) : undefined;
+    // Autonomous mode: minor cases only land as a ticket in the web UI instead of a WhatsApp ping.
+    if (!ctx.isAdmin && ctx.config.AUTONOMY === 'autonomous' && a.severity === 'low' && !a.needsHuman) {
+      return { ok: true, ticketId: ticket.id, note: `Als Ticket für ${ctx.config.ADMIN_NAME} vermerkt (keine Eilmeldung). Sag dem Nutzer ehrlich, dass sich jemand darum kümmert, aber nicht sofort.` };
+    }
     const icon = { low: 'ℹ️', normal: '⚠️', high: '🚨', critical: '🔥' }[a.severity];
     const hermesLine = !hermes ? '' : hermes.ok ? '\n\n🤖 An Hermes übergeben – ich melde mich mit seinem Ergebnis.' : `\n\n⚠️ Übergabe an Hermes fehlgeschlagen: ${hermes.error}`;
     await notifyAdmins(
@@ -595,6 +635,28 @@ export const setDigest = defineTool({
   },
 });
 
+export const checkServer = defineTool({
+  name: 'check_server',
+  description:
+    'Gründliche Server-Prüfung für die Ursachensuche: Erreichbarkeit aller Dienste, Warnungen von Radarr/Sonarr (Indexer, Download-Client, Pfade), Speicherplatz und hängende/fehlerhafte Downloads. Nur für dich – keine Details (Pfade, Hostnamen, Programmnamen) an Nutzer weitergeben.',
+  schema: z.object({}),
+  async run(_a, ctx) {
+    const { radarr, sonarr } = ctx.services;
+    const broken = (items: { problems: string[]; health?: string; state?: string }[]) =>
+      items.filter((q) => q.problems.length || (q.health && q.health !== 'ok') || q.state === 'importPending' || q.state === 'failedPending').slice(0, 10);
+    return {
+      services: await pingAll(ctx.services),
+      radarrWarnings: radarr ? await safe(() => radarr.health()) : undefined,
+      sonarrWarnings: sonarr ? await safe(() => sonarr.health()) : undefined,
+      diskSpace: radarr ? await safe(() => radarr.diskSpace()) : sonarr ? await safe(() => sonarr.diskSpace()) : undefined,
+      problemDownloads: {
+        movies: radarr ? await safe(async () => broken(await radarr.queue())) : undefined,
+        series: sonarr ? await safe(async () => broken(await sonarr.queue())) : undefined,
+      },
+    };
+  },
+});
+
 export const serviceStatus = defineTool({
   name: 'service_status',
   description: 'Prüft, ob die Server-Dienste (Jellyfin, Plex, Anfragesystem, Downloader) erreichbar sind.',
@@ -624,6 +686,7 @@ export const userTools: Tool[] = [
   rememberFact,
   forgetFact,
   serviceStatus,
+  checkServer,
   whatsNew,
   setDigest,
   answerCleanup,

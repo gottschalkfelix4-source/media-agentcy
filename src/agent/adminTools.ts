@@ -9,6 +9,7 @@ import { getOutage, setMaintenance } from '../notifier/outage.js';
 import { collectNew, digestRecipients, digestText, sendDigest } from '../notifier/digest.js';
 import { decideCleanup, listCleanupOffers } from './cleanupTools.js';
 import { checkRequest, requestFix } from './requestTools.js';
+import { settingsTools } from './settingsTools.js';
 import { defineTool, ToolError, type Tool, type ToolContext } from './tool.js';
 import {
   checkDownloads,
@@ -486,4 +487,5 @@ export const adminTools: Tool[] = [
   serverActivity,
   listCleanupOffers,
   decideCleanup,
+  ...settingsTools,
 ] as unknown as Tool[];

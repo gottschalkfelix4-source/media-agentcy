@@ -91,6 +91,11 @@ abstract class ArrBase {
     return d.map((x) => ({ path: x.path, free: formatBytes(x.freeSpace), total: formatBytes(x.totalSpace) }));
   }
 
+  /** Removes a download from the queue and the download client, blocklists the release and lets the app search for another one. */
+  removeFromQueue(queueId: number) {
+    return this.api.delete(`/queue/${queueId}`, { removeFromClient: true, blocklist: true, skipRedownload: false });
+  }
+
   command(name: string, body: Record<string, unknown> = {}) {
     return this.api.post<{ id: number; name: string; status: string }>('/command', { name, ...body });
   }

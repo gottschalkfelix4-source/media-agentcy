@@ -8,7 +8,7 @@ import { createProvider } from './llm/index.js';
 import { logger } from './logger.js';
 import { Router } from './messaging/router.js';
 import { Poller } from './notifier/poller.js';
-import { LLM_KEYS, SERVICE_KEYS } from './settings/registry.js';
+import { GROUPS, LLM_KEYS, SERVICE_KEYS } from './settings/registry.js';
 import { SettingsStore } from './settings/store.js';
 
 export interface AppOptions {
@@ -56,6 +56,19 @@ export function createApp(messenger: Messenger, opts: AppOptions = {}) {
       else if (u.role !== 'admin' || u.status !== 'active') repo.updateUser(u.id, { role: 'admin', status: 'active' });
     }
   }
+
+  ctx.settings = {
+    groups: GROUPS,
+    view: () => settings.view(),
+    preview: (patch) => settings.preview(patch),
+    update(patch) {
+      const res = settings.update(patch);
+      if (!res.ok) return res;
+      applySettings(res.changed);
+      if (res.changed.includes('ADMIN_NUMBERS')) ensureAdminUsers();
+      return { ok: true, changed: res.changed };
+    },
+  };
 
   return { ctx, agent, router, poller, repo, settings, applySettings, ensureAdminUsers };
 }

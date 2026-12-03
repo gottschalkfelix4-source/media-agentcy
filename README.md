@@ -250,7 +250,7 @@ docker compose up -d --build
 - **Tickets**: Status, Dringlichkeit, Lösung setzen und den Nutzer optional per WhatsApp informieren
 - **Anfragen**: alles, was über den Bot oder auf der Jellyseerr-/Ombi-Webseite angefragt wurde, mit Nutzer und Status. Webseiten-Anfragen werden bei jeder Prüfung (alle 5 min) automatisch übernommen, *Jetzt abgleichen* holt sie sofort
 - **Missbrauchsschutz**: Beim Nutzer unter *Nutzung* siehst du die Zähler der letzten 24 h. Ist der Bot für jemanden pausiert, steht das im Chat, und *Limits aufheben* gibt ihn wieder frei
-- **Admin-Agent**: derselbe Admin-Chat wie per WhatsApp, plus Rundnachricht an alle
+- **Admin-Agent**: derselbe Admin-Chat wie per WhatsApp, plus Rundnachricht an alle. Über die Sprechblase unten rechts ist der Chat auf jeder Seite erreichbar.
 - **WhatsApp**: QR-Code scannen, neu verbinden, abmelden
 - **Aktivität & Logs**: Aktionsprotokoll des Bots und Live-Logs
 - **Einstellungen**: alle Optionen aus `.env`, live übernommen
@@ -288,9 +288,13 @@ Poller (alle 5 min): Erreichbarkeit, fertige Anfragen, Auto-Fix-Ergebnisse, hän
 Web-Oberfläche ──► dieselbe Datenbank, Live-Events, Einstellungen (überlagern die Umgebung)
 ```
 
-Der **Nutzer-Agent** darf nur für sich selbst handeln: suchen, anfragen (erst nach bestätigtem Cover, Tageslimit), Tickets anlegen, diagnostizieren, `fix_media` (Ersetzen höchstens einmal pro Ticket und mit Tageslimit), eskalieren, eigenes Gedächtnis pflegen.
+Der **Nutzer-Agent** darf nur für sich selbst handeln: suchen, anfragen (erst nach bestätigtem Cover, Tageslimit), Tickets anlegen, diagnostizieren, `fix_media` (Ersetzen höchstens einmal pro Ticket und mit Tageslimit, hängende Downloads neu holen), den Server prüfen (`check_server`), eskalieren, eigenes Gedächtnis pflegen.
+Unter **Persönlichkeit → Arbeitsweise bei Problemen** stellst du ein, wie selbstständig er ist. *Selbstständig* (Standard): Er muss erst selbst untersuchen oder etwas versuchen, bevor er an dich oder Hermes eskalieren darf (außer bei Dingen, die nur ein Mensch lösen kann, z. B. Konto oder Passwort), und Fälle mit geringer Schwere landen nur als Ticket in der Oberfläche. *Vorsichtig*: das bisherige Verhalten.
 
-Der **Admin-Agent** (deine Nummer) kann zusätzlich Nutzer freischalten, sperren und verknüpfen, Tickets verwalten, Nutzern Nachrichten ausrichten, Rundnachrichten schicken, den Systemzustand prüfen und das Gedächtnis aller Nutzer lesen.
+Der **Admin-Agent** (deine Nummer) kann zusätzlich Nutzer freischalten, sperren und verknüpfen, Tickets verwalten, Nutzern Nachrichten ausrichten, Rundnachrichten schicken, den Systemzustand prüfen und das Gedächtnis aller Nutzer lesen. Außerdem:
+- **Einstellungen per Chat**: „Stell den Wochenrückblick auf Sonntag 19 Uhr“, „Erhöhe das Anfragelimit auf 15“ – er liest und ändert alles, was auf der Einstellungsseite steht (`list_settings`, `update_settings`). Secrets zeigt er nie an. Beim Wechsel von KI-Anbieter oder Modell testet er die neue Verbindung, bevor er speichert.
+- **Freier API-Zugriff** (`service_api`) auf Jellyfin, Plex, Seerr, Ombi, Sonarr und Radarr für alles ohne eigenes Werkzeug.
+- **Keine Themengrenze** im Admin-Chat, und dauerhafte Wünsche („antworte mir kürzer“) speichert er unter *Eigene Anweisungen für den Admin-Chat*.
 
 ## Sicherheit und Grenzen
 

@@ -740,7 +740,10 @@ export function createApi(deps: ApiDeps) {
 
   api.get('/console', (c) => {
     const admin = consoleAdmin();
-    return c.json({ admin: { id: admin.id, label: userLabel(admin) }, runtime: router.runtimeFor(admin.id), messages: repo.messagePage(admin.id, { limit: 80 }) });
+    // Hide what was there before the last "clear history" (the messages stay in the user's history).
+    const clearedAt = Number(repo.getKv(`console_cleared:${admin.id}`) ?? 0);
+    const messages = repo.messagePage(admin.id, { limit: 80 }).filter((m) => m.id > clearedAt);
+    return c.json({ admin: { id: admin.id, label: userLabel(admin) }, runtime: router.runtimeFor(admin.id), messages });
   });
 
   api.post('/console', async (c) => {
@@ -748,6 +751,15 @@ export function createApi(deps: ApiDeps) {
     const { text } = await body(c, z.object({ text: z.string().trim().min(1).max(4000) }));
     const reply = await router.ask(admin.id, text);
     return c.json({ reply });
+  });
+
+  api.delete('/console', (c) => {
+    const admin = consoleAdmin();
+    repo.clearHistory(admin.id);
+    const last = repo.messagePage(admin.id, { limit: 1 })[0];
+    repo.setKv(`console_cleared:${admin.id}`, String(last?.id ?? 0));
+    bus.emitEvent({ type: 'message', userId: admin.id });
+    return c.json({ ok: true });
   });
 
   api.post('/broadcast', async (c) => {

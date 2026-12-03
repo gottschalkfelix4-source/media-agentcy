@@ -109,11 +109,14 @@ const schema = z.object({
   TRUST_PROXY: bool(false),
 
   PROMPT_EXTRA: optStr,
+  ADMIN_PROMPT_EXTRA: optStr,
+  AUTONOMY: z.enum(['autonomous', 'cautious']).default('autonomous'),
 
   DEBOUNCE_MS: int(2500),
   HISTORY_LIMIT: int(20),
   SUMMARIZE_AFTER: int(40),
-  MAX_TOOL_ROUNDS: int(8),
+  MAX_TOOL_ROUNDS: int(12),
+  MAX_TOOL_ROUNDS_ADMIN: int(25),
 });
 
 export const configSchema = schema;
@@ -172,7 +175,7 @@ export function buildConfig(source: Record<string, string | undefined>): { ok: t
   if (c.llm.provider === 'custom' && !c.llm.baseUrl) {
     return { ok: false, error: 'LLM_PROVIDER=custom braucht LLM_BASE_URL (OpenAI-kompatibler Endpoint, z.B. http://ollama:11434/v1)' };
   }
-  for (const k of ['DEBOUNCE_MS', 'HISTORY_LIMIT', 'SUMMARIZE_AFTER', 'MAX_TOOL_ROUNDS', 'REQUESTS_PER_DAY', 'MESSAGES_PER_DAY', 'TOKENS_PER_DAY', 'MAX_MESSAGE_CHARS', 'OFF_TOPIC_LIMIT', 'NOTIFY_POLL_MINUTES', 'AUTOFIX_MAX_REPLACEMENTS_PER_DAY', 'STUCK_REQUEST_DAYS', 'CLEANUP_AFTER_DAYS', 'DIGEST_HOUR', 'VOICE_MAX_SECONDS', 'HERMES_TIMEOUT_HOURS'] as const) {
+  for (const k of ['DEBOUNCE_MS', 'HISTORY_LIMIT', 'SUMMARIZE_AFTER', 'MAX_TOOL_ROUNDS', 'MAX_TOOL_ROUNDS_ADMIN', 'REQUESTS_PER_DAY', 'MESSAGES_PER_DAY', 'TOKENS_PER_DAY', 'MAX_MESSAGE_CHARS', 'OFF_TOPIC_LIMIT', 'NOTIFY_POLL_MINUTES', 'AUTOFIX_MAX_REPLACEMENTS_PER_DAY', 'STUCK_REQUEST_DAYS', 'CLEANUP_AFTER_DAYS', 'DIGEST_HOUR', 'VOICE_MAX_SECONDS', 'HERMES_TIMEOUT_HOURS'] as const) {
     if (!Number.isFinite(c[k]) || c[k] < 0) return { ok: false, error: `${k} muss eine Zahl ≥ 0 sein` };
   }
   if (c.DIGEST_HOUR > 23) return { ok: false, error: 'DIGEST_HOUR muss zwischen 0 und 23 liegen' };

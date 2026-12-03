@@ -38,7 +38,7 @@ export const GROUPS: SettingGroup[] = [
     description:
       'Sprachnachrichten werden in Text umgewandelt (OpenAI-kompatibler Whisper-Endpoint). OpenRouter kann das nicht – nimm z. B. Groq (https://api.groq.com/openai/v1, Modell whisper-large-v3-turbo, günstig und schnell), OpenAI (whisper-1) oder einen eigenen faster-whisper-Server.',
   },
-  { id: 'prompt', label: 'Persönlichkeit', description: 'Zusätzliche Anweisungen, die der Bot in jedem Nutzer-Gespräch befolgt.' },
+  { id: 'prompt', label: 'Persönlichkeit', description: 'Wie selbstständig der Bot arbeitet und welche Anweisungen er zusätzlich befolgt.' },
   { id: 'jellyfin', label: 'Jellyfin', test: 'jellyfin' },
   { id: 'plex', label: 'Plex', test: 'plex' },
   { id: 'seerr', label: 'Jellyseerr / Overseerr', test: 'seerr' },
@@ -162,11 +162,32 @@ export const SETTINGS: SettingDef[] = [
   { key: 'GROK_AUTH_FILE', group: 'llm', label: 'Datei für die Grok-Anmeldung', type: 'text', placeholder: '/data/grok-auth.json', help: 'Hier speichert der Bot die Anmeldung aus „Mit Grok anmelden“. Normalerweise leer lassen.' },
 
   {
+    key: 'AUTONOMY',
+    group: 'prompt',
+    label: 'Arbeitsweise bei Problemen',
+    type: 'select',
+    default: 'autonomous',
+    options: [
+      { value: 'autonomous', label: 'Selbstständig' },
+      { value: 'cautious', label: 'Vorsichtig' },
+    ],
+    help: 'Vorsichtig: Bei Unklarheit meldet der Bot schnell an dich bzw. Hermes. Selbstständig: Der Bot prüft Dienste, Downloads und Dateien, probiert mehrere Lösungen nacheinander und meldet sich nur, wenn wirklich ein Mensch gebraucht wird (Konto, Passwort, Server down, Speicher voll, alle Versuche gescheitert). Kleine Fälle landen dann nur als Ticket in der Oberfläche statt per WhatsApp.',
+  },
+  {
     key: 'PROMPT_EXTRA',
     group: 'prompt',
     label: 'Eigene Anweisungen',
     type: 'textarea',
     placeholder: 'z. B. „Keine Anfragen für 4K-Remuxe annehmen. Am Wochenende antworte ich erst abends.“',
+    help: 'Gelten im Gespräch mit Nutzern.',
+  },
+  {
+    key: 'ADMIN_PROMPT_EXTRA',
+    group: 'prompt',
+    label: 'Eigene Anweisungen für den Admin-Chat',
+    type: 'textarea',
+    placeholder: 'z. B. „Antworte mir kurz. Änderungen an Einstellungen ohne Rückfrage machen.“',
+    help: 'Gelten nur im Chat mit dir. Der Bot kann sie auch selbst ergänzen, wenn du ihn bittest, sich etwas dauerhaft zu merken.',
   },
 
   { key: 'JELLYFIN_URL', group: 'jellyfin', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:8096' },
@@ -289,7 +310,8 @@ export const SETTINGS: SettingDef[] = [
   { key: 'DEBOUNCE_MS', group: 'tuning', label: 'Nachrichten bündeln (ms)', type: 'int', default: '2500', help: 'Wartezeit, um schnell hintereinander geschickte Nachrichten zusammenzufassen.' },
   { key: 'HISTORY_LIMIT', group: 'tuning', label: 'Kurzzeitgedächtnis (Nachrichten)', type: 'int', default: '20' },
   { key: 'SUMMARIZE_AFTER', group: 'tuning', label: 'Zusammenfassen ab (Nachrichten)', type: 'int', default: '40' },
-  { key: 'MAX_TOOL_ROUNDS', group: 'tuning', label: 'Max. Tool-Runden pro Antwort', type: 'int', default: '8' },
+  { key: 'MAX_TOOL_ROUNDS', group: 'tuning', label: 'Max. Tool-Runden pro Antwort', type: 'int', default: '12', help: 'Wie viele Prüf- und Reparaturschritte der Bot in einer Antwort machen darf.' },
+  { key: 'MAX_TOOL_ROUNDS_ADMIN', group: 'tuning', label: 'Max. Tool-Runden im Admin-Chat', type: 'int', default: '25' },
 
   {
     key: 'LOG_LEVEL',

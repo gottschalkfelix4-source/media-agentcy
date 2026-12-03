@@ -54,7 +54,7 @@ export class Agent {
   }
 
   private async run(user: User, incoming: Extract<ChatMessage, { role: 'user' }>, kind: UsageKind): Promise<{ reply: string; sent: string[] }> {
-    const turn = { startedAt: Date.now(), sent: [] as string[], quiet: kind === 'console' };
+    const turn = { startedAt: Date.now(), sent: [] as string[], quiet: kind === 'console', tools: [] as string[] };
     const reply = await this.loop(user, incoming, kind, turn);
     return { reply, sent: turn.sent };
   }
@@ -71,10 +71,12 @@ export class Agent {
       m.role === 'assistant' ? { role: 'assistant', content: m.content } : { role: 'user', content: m.content },
     );
     const messages: ChatMessage[] = [{ role: 'system', content: system }, ...history, incoming];
-    const model = isAdmin ? config.llm.adminModel : config.llm.model;
+    // Read per round: the admin can switch provider/model mid-conversation via update_settings.
+    const model = () => (isAdmin ? config.llm.adminModel : config.llm.model);
+    const maxRounds = isAdmin ? config.MAX_TOOL_ROUNDS_ADMIN : config.MAX_TOOL_ROUNDS;
 
-    for (let round = 0; round < config.MAX_TOOL_ROUNDS; round++) {
-      const res = await this.complete(user.id, kind, { messages, tools: specs, model });
+    for (let round = 0; round < maxRounds; round++) {
+      const res = await this.complete(user.id, kind, { messages, tools: specs, model: model() });
       if (!res.toolCalls.length) {
         const text = res.content?.trim();
         return text || '🤔 Dazu fällt mir gerade nichts ein – kannst du es anders formulieren?';
@@ -91,7 +93,7 @@ export class Agent {
     // Too many tool rounds: ask the model for a final answer without tools.
     messages.push({ role: 'user', content: `${EVENT_PREFIX} Tool-Limit erreicht. Fasse für den Nutzer zusammen, was du bisher herausgefunden/gemacht hast.` });
     // Tools stay defined (the history contains tool calls, and changing them would break caching), just not usable.
-    const final = await this.complete(user.id, kind, { messages, tools: specs, toolChoice: 'none', model });
+    const final = await this.complete(user.id, kind, { messages, tools: specs, toolChoice: 'none', model: model() });
     return final.content?.trim() || 'Ich hänge gerade fest – ich gebe dem Admin Bescheid.';
   }
 

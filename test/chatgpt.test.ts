@@ -104,7 +104,8 @@ test('first sign-in registers the app: dynamic client, host id, PKCE, plan scope
   assert.equal(p.get('prompt'), null);
   // The host id is stable across attempts and stored owner-only.
   assert.equal(new URL(auth.startLogin()).searchParams.get('ext_agent_host_id'), p.get('ext_agent_host_id'));
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  // Windows has no POSIX file modes, so chmod 600 is not reflected in stat there.
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
 test('callback: validated sign-in is saved; later sign-ins reuse the issued client id', async () => {

@@ -21,6 +21,7 @@ import { GROUPS } from '../settings/registry.js';
 import type { WhatsAppClient } from '../whatsapp/client.js';
 import { SESSION_COOKIE, type WebAuth } from './auth.js';
 import { syncRequests } from '../notifier/requestSync.js';
+import { ticketFinalKey } from '../notifier/notifications.js';
 import { getMaintenance, getOutage, setMaintenance } from '../notifier/outage.js';
 import { mergeAccounts, missingLinks, normalizePhone, type MediaAccountLists } from './userImport.js';
 
@@ -765,12 +766,16 @@ export function createApi(deps: ApiDeps) {
     if (patch.status === 'resolved' || patch.status === 'closed') repo.closeWatchesForTicket(id);
     if (notifyUser) {
       const done = patch.status === 'resolved' || patch.status === 'closed';
-      ctx.dispatchEvent(
-        t.user_id,
-        done
+      ctx.notify.notify({
+        userId: t.user_id,
+        ...(done ? { key: ticketFinalKey(t.id), dedupe: 'once' as const } : {}),
+        event: done
           ? `Dein Problem-Ticket #${t.id} ("${t.title}") wurde vom Admin gelöst.${patch.resolution ? ` Lösung: ${patch.resolution}.` : ''}${messageToUser ? ` Hinweis vom Admin: ${messageToUser}` : ''} Informiere den Nutzer kurz und frag, ob jetzt alles klappt.`
           : `Update zu Problem-Ticket #${t.id} ("${t.title}") vom Admin: ${messageToUser ?? patch.diagnosis ?? `Status jetzt ${patch.status ?? t.status}`}. Informiere den Nutzer kurz.`,
-      );
+        template: done
+          ? `✅ Dein Problem „${t.title}“ (#${t.id}) wurde gelöst.${patch.resolution ? `\n${patch.resolution}` : ''}${messageToUser ? `\n${messageToUser}` : ''}\nSag gern kurz Bescheid, ob jetzt alles klappt.`
+          : `ℹ️ Update zu „${t.title}“ (#${t.id}): ${messageToUser ?? patch.diagnosis ?? `Status jetzt ${patch.status ?? t.status}`}`,
+      });
     }
     return c.json({ ok: true });
   });

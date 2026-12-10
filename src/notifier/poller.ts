@@ -7,6 +7,7 @@ import { maybeSendDigest } from './digest.js';
 import { checkDisruptions } from './outage.js';
 import { checkStuckRequests } from './stuck.js';
 import { checkCleanupOffers } from './cleanup.js';
+import { availabilityKey, ticketFinalKey } from './notifications.js';
 import { checkStaleHandoffs } from '../agent/hermes.js';
 import { resolveRequestTickets } from '../agent/tickets.js';
 import type { OmbiTvRequest } from '../integrations/ombi.js';
@@ -60,12 +61,17 @@ export class Poller {
         await this.step('ombi', () => this.checkOmbi()),
         await this.step('watches', () => this.checkWatches()),
         await this.step('stuck-requests', () => this.stuckRequests()),
-        await this.step('cleanup', async () => void (await checkCleanupOffers(this.ctx, (u, e, t) => this.notify(u, e, t)))),
+        await this.step('cleanup', async () =>
+          void (await checkCleanupOffers(this.ctx, (u, e, t) => this.notify(u, `cleanup:${e}`, e, t, { dedupe: 'once' }))),
+        ),
         await this.step('digest', () => maybeSendDigest(this.ctx)),
         await this.step('hermes', () => checkStaleHandoffs(this.ctx)),
       ];
       this.lastRun = { at: new Date().toISOString(), ok: results.every(Boolean) };
     } finally {
+      // Hand everything collected during this run to the notifier (one message per user).
+      // Not awaited: fixed texts are sent one by one and must not block the next poll run.
+      void this.ctx.notify.flush().catch((err: unknown) => this.ctx.logger.warn({ err }, 'Benachrichtigungen konnten nicht zugestellt werden'));
       this.running = false;
     }
   }
@@ -80,18 +86,8 @@ export class Poller {
     }
   }
 
-  private notify(userId: number, event: string, template: string) {
-    const { config, repo, messenger } = this.ctx;
-    if (config.NOTIFY_STYLE === 'ai') {
-      this.ctx.dispatchEvent(userId, event);
-      return;
-    }
-    const user = repo.getUser(userId);
-    if (!user || user.status !== 'active') return;
-    void messenger
-      .sendText(user, template)
-      .then(() => repo.addMessage(userId, 'assistant', template))
-      .catch((err: unknown) => this.ctx.logger.warn({ err }, 'Benachrichtigung fehlgeschlagen'));
+  private notify(userId: number, key: string, event: string, template: string, opts: { dedupe?: 'once' | number; markKeys?: string[] } = {}) {
+    this.ctx.notify.notify({ userId, key, event, template, ...opts });
   }
 
   /** Deliberately the same for Jellyfin, Plex and Silo users: the bot never names a specific media server here. */
@@ -153,15 +149,15 @@ export class Poller {
         status = await this.ombiStatus(r, async () => (ombiMovies ??= await ombi.movieRequests()), async () => (ombiTv ??= await ombi.tvRequests())).catch(() => undefined);
       }
       if (status === AVAILABLE) {
-        resolveRequestTickets(this.ctx.repo, r.user_id, { tmdbId: r.tmdb_id, title: r.title });
+        const tickets = resolveRequestTickets(this.ctx.repo, r.user_id, { tmdbId: r.tmdb_id, title: r.title });
         const { event, template } = this.availableEvent(r.title, r.media_type, false);
         this.ctx.repo.markBotRequestNotified(r.id);
         if (r.external_id) this.ctx.repo.markNotified(r.source, r.external_id, r.user_id);
-        this.notify(r.user_id, event, template);
+        this.notify(r.user_id, availabilityKey(r.title, r.tmdb_id, r.media_type), event, template, { markKeys: tickets.map(ticketFinalKey) });
       } else if (status === PARTIAL && r.media_type === 'tv' && !this.ctx.repo.wasNotified('partial', String(r.id), r.user_id)) {
         const { event, template } = this.availableEvent(r.title, r.media_type, true);
         this.ctx.repo.markNotified('partial', String(r.id), r.user_id);
-        this.notify(r.user_id, event, template);
+        this.notify(r.user_id, `partial:${r.id}`, event, template, { dedupe: 'once' });
       }
     }
   }
@@ -201,10 +197,10 @@ export class Poller {
         if (repo.wasNotified('seerr', key, u.id)) continue;
         repo.markNotified('seerr', key, u.id);
         if (bootstrap || botRequestIds.has(key)) continue; // handled by checkBotRequests / old history
-        resolveRequestTickets(repo, u.id, { tmdbId: req.media.tmdbId });
-        const title = await seerr.title(req.media.mediaType, req.media.tmdbId).catch(() => 'deine Anfrage');
-        const { event, template } = this.availableEvent(title, req.media.mediaType, false);
-        this.notify(u.id, event, template);
+        const tickets = resolveRequestTickets(repo, u.id, { tmdbId: req.media.tmdbId });
+        const title = await seerr.title(req.media.mediaType, req.media.tmdbId).catch(() => undefined);
+        const { event, template } = this.availableEvent(title ?? 'deine Anfrage', req.media.mediaType, false);
+        this.notify(u.id, availabilityKey(title, req.media.tmdbId, req.media.mediaType), event, template, { markKeys: tickets.map(ticketFinalKey) });
       }
     }
     if (bootstrap) repo.setKv('seerr_bootstrapped', new Date().toISOString());
@@ -224,9 +220,9 @@ export class Poller {
         if (repo.wasNotified('ombi', key, u.id)) continue;
         repo.markNotified('ombi', key, u.id);
         if (bootstrap || repo.botRequestsForUser(u.id, 50).some((b) => b.tmdb_id === m.theMovieDbId)) continue;
-        resolveRequestTickets(repo, u.id, { tmdbId: m.theMovieDbId, title: m.title });
+        const tickets = resolveRequestTickets(repo, u.id, { tmdbId: m.theMovieDbId, title: m.title });
         const { event, template } = this.availableEvent(m.title, 'movie', false);
-        this.notify(u.id, event, template);
+        this.notify(u.id, availabilityKey(m.title, m.theMovieDbId, 'movie'), event, template, { markKeys: tickets.map(ticketFinalKey) });
       }
     }
     const tv = await ombi.tvRequests();
@@ -238,9 +234,9 @@ export class Poller {
           if (repo.wasNotified('ombi', key, u.id)) continue;
           repo.markNotified('ombi', key, u.id);
           if (bootstrap || repo.botRequestsForUser(u.id, 50).some((b) => normalizeTitle(b.title) === normalizeTitle(t.title))) continue;
-          resolveRequestTickets(repo, u.id, { title: t.title });
+          const tickets = resolveRequestTickets(repo, u.id, { title: t.title });
           const { event, template } = this.availableEvent(t.title, 'tv', false);
-          this.notify(u.id, event, template);
+          this.notify(u.id, availabilityKey(t.title, t.externalProviderId, 'tv'), event, template, { markKeys: tickets.map(ticketFinalKey) });
         }
       }
     }
@@ -273,8 +269,16 @@ export class Poller {
         }
         this.notify(
           w.user_id,
+          `watch:${w.id}:done`,
           `Die neue Version von "${w.label}" ist heruntergeladen${w.ticket_id ? ` (Ticket #${w.ticket_id})` : ''}. Es kann ein paar Minuten dauern, bis sie in der App auftaucht. Sag dem Nutzer Bescheid und bitte ihn, kurz Rückmeldung zu geben, ob es jetzt klappt.`,
           `✅ Die neue Version von *${w.label}* ist da (kann ein paar Minuten dauern, bis sie in der App auftaucht). Sag mir gern, ob jetzt alles klappt!`,
+          {
+            dedupe: 'once',
+            markKeys: [
+              ...(w.ticket_id ? [ticketFinalKey(w.ticket_id)] : []),
+              availabilityKey(w.label, undefined, w.kind === 'radarr_movie' ? 'movie' : 'tv'),
+            ],
+          },
         );
       } else if (this.expired(w)) {
         repo.closeWatch(w.id);
@@ -286,8 +290,10 @@ export class Poller {
         );
         this.notify(
           w.user_id,
+          `watch:${w.id}:expired`,
           `Für "${w.label}" wurde nach ${WATCH_TIMEOUT_HOURS} Stunden noch keine neue Version gefunden. Der Admin wurde informiert und kümmert sich. Sag dem Nutzer kurz Bescheid.`,
           `Kurzes Update zu *${w.label}*: Ich habe leider noch keine neue Version gefunden. ${this.ctx.config.ADMIN_NAME} ist informiert und kümmert sich darum.`,
+          { dedupe: 'once' },
         );
       }
     }

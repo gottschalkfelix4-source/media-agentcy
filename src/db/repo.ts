@@ -423,8 +423,27 @@ export class Repo {
     return !!this.get('SELECT 1 FROM notified WHERE source = ? AND external_id = ? AND user_id = ?', source, externalId, userId);
   }
 
+  /** For cooldowns: the same fact counts as new again after `ms`. */
+  wasNotifiedWithin(source: string, externalId: string, userId: number, ms: number) {
+    const row = this.get<{ notified_at: string }>(
+      'SELECT notified_at FROM notified WHERE source = ? AND external_id = ? AND user_id = ?',
+      source,
+      externalId,
+      userId,
+    );
+    if (!row) return false;
+    const at = Date.parse(row.notified_at.includes('T') ? row.notified_at : `${row.notified_at.replace(' ', 'T')}Z`);
+    return Number.isFinite(at) && Date.now() - at < ms;
+  }
+
+  /** Records a notification and refreshes its timestamp (used for cooldowns). */
   markNotified(source: string, externalId: string, userId: number) {
-    this.run('INSERT OR IGNORE INTO notified (source, external_id, user_id) VALUES (?, ?, ?)', source, externalId, userId);
+    this.run(
+      "INSERT INTO notified (source, external_id, user_id, notified_at) VALUES (?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now')) ON CONFLICT(source, external_id, user_id) DO UPDATE SET notified_at = excluded.notified_at",
+      source,
+      externalId,
+      userId,
+    );
   }
 
   // ---------- cleanup offers ----------

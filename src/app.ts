@@ -7,6 +7,7 @@ import { createServices } from './integrations/index.js';
 import { createProvider } from './llm/index.js';
 import { logger } from './logger.js';
 import { Router } from './messaging/router.js';
+import { NotificationCenter } from './notifier/notifications.js';
 import { Poller } from './notifier/poller.js';
 import { GROUPS, LLM_KEYS, SERVICE_KEYS } from './settings/registry.js';
 import { SettingsStore } from './settings/store.js';
@@ -25,15 +26,17 @@ export function createApp(messenger: Messenger, opts: AppOptions = {}) {
   logger.level = config.LOG_LEVEL;
 
   let router: Router | undefined;
-  const ctx: AppContext = {
+  const base = {
     config,
     repo,
     services: createServices(config),
     llm: createProvider(config),
     messenger,
     logger,
-    dispatchEvent: (userId, text) => router?.dispatchEvent(userId, text),
+    dispatchEvent: (userId: number, text: string) => router?.dispatchEvent(userId, text),
   };
+  const notifier = new NotificationCenter(base);
+  const ctx: AppContext = { ...base, notify: notifier };
   const agent = new Agent(ctx);
   router = new Router(ctx, agent);
   const poller = new Poller(ctx);
@@ -70,7 +73,7 @@ export function createApp(messenger: Messenger, opts: AppOptions = {}) {
     },
   };
 
-  return { ctx, agent, router, poller, repo, settings, applySettings, ensureAdminUsers };
+  return { ctx, agent, router, poller, notifier, repo, settings, applySettings, ensureAdminUsers };
 }
 
 export type App = ReturnType<typeof createApp>;

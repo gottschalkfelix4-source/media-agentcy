@@ -323,6 +323,14 @@ export const SETTINGS: SettingDef[] = [
       { value: 'template', label: 'Feste Texte (spart Tokens)' },
     ],
   },
+  {
+    key: 'NOTIFY_COALESCE_MS',
+    group: 'notify',
+    label: 'Benachrichtigungen bündeln (ms)',
+    type: 'int',
+    default: '1500',
+    help: 'Ereignisse für denselben Nutzer werden kurz gesammelt und als eine Nachricht geschickt. Verhindert Doppelmeldungen, wenn z. B. eine Anfrage und ein Auto-Fix gleichzeitig fertig werden. 0 = sofort einzeln.',
+  },
 
   { key: 'DEBOUNCE_MS', group: 'tuning', label: 'Nachrichten bündeln (ms)', type: 'int', default: '2500', help: 'Wartezeit, um schnell hintereinander geschickte Nachrichten zusammenzufassen.' },
   { key: 'HISTORY_LIMIT', group: 'tuning', label: 'Kurzzeitgedächtnis (Nachrichten)', type: 'int', default: '20' },

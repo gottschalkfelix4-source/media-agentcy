@@ -57,8 +57,9 @@ export function ensureTicket(
 }
 
 /** A hanging request became available: the tickets about it are done (the user hears about it from the request notice). */
-export function resolveRequestTickets(repo: Repo, userId: number, m: { tmdbId?: number | null; title?: string }) {
+export function resolveRequestTickets(repo: Repo, userId: number, m: { tmdbId?: number | null; title?: string }): number[] {
   const key = m.title ? norm(m.title) : '';
+  const resolved: number[] = [];
   for (const t of repo.listTickets({ userId, statuses: [...OPEN], limit: 50 })) {
     if (t.category !== 'missing_media') continue;
     const tmdb = mediaTmdb(t);
@@ -67,5 +68,7 @@ export function resolveRequestTickets(repo: Repo, userId: number, m: { tmdbId?: 
     repo.updateTicket(t.id, { status: 'resolved', resolution: 'Titel ist jetzt verfügbar' });
     repo.appendTicketAction(t.id, 'available', 'Titel ist jetzt verfügbar');
     repo.closeWatchesForTicket(t.id);
+    resolved.push(t.id);
   }
+  return resolved;
 }

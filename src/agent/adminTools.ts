@@ -8,6 +8,7 @@ import { handToHermes, hermesAuto, hermesEnabled } from './hermes.js';
 import { getOutage, setMaintenance } from '../notifier/outage.js';
 import { collectNew, digestRecipients, digestText, sendDigest } from '../notifier/digest.js';
 import { decideCleanup, listCleanupOffers } from './cleanupTools.js';
+import { ticketFinalKey } from '../notifier/notifications.js';
 import { checkRequest, requestFix } from './requestTools.js';
 import { settingsTools } from './settingsTools.js';
 import { defineTool, ToolError, type Tool, type ToolContext } from './tool.js';
@@ -360,10 +361,13 @@ const resolveTicket = defineTool({
     ctx.repo.updateTicket(ticketId, { status: 'resolved', resolution });
     ctx.repo.closeWatchesForTicket(ticketId);
     if (notifyUser) {
-      ctx.dispatchEvent(
-        t.user_id,
-        `Dein Problem-Ticket #${t.id} ("${t.title}") wurde vom Admin gelöst. Lösung: ${resolution}.${messageToUser ? ` Hinweis vom Admin: ${messageToUser}` : ''} Informiere den Nutzer kurz und frag, ob jetzt alles klappt.`,
-      );
+      ctx.notify.notify({
+        userId: t.user_id,
+        key: ticketFinalKey(t.id),
+        dedupe: 'once',
+        event: `Dein Problem-Ticket #${t.id} ("${t.title}") wurde vom Admin gelöst. Lösung: ${resolution}.${messageToUser ? ` Hinweis vom Admin: ${messageToUser}` : ''} Informiere den Nutzer kurz und frag, ob jetzt alles klappt.`,
+        template: `✅ Dein Problem „${t.title}“ (#${t.id}) wurde gelöst.\n${resolution}${messageToUser ? `\n${messageToUser}` : ''}\nSag gern kurz Bescheid, ob jetzt alles klappt.`,
+      });
     }
     return { ok: true, userNotified: notifyUser };
   },

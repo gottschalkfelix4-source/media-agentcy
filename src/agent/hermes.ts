@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Config } from '../config.js';
 import type { Handoff, HandoffStatus, Ticket } from '../db/repo.js';
 import { notifyAdmins, type AppContext } from './context.js';
+import { ticketFinalKey } from '../notifier/notifications.js';
 
 /**
  * Hand-off to the admin's Hermes Agent (Nous Research): serious problems go to a Hermes webhook route as a
@@ -183,16 +184,35 @@ export async function hermesCallback(ctx: AppContext, authorization: string | un
   if (status === 'fixed') {
     repo.updateTicket(ticket.id, { status: 'resolved', resolution: message });
     repo.closeWatchesForTicket(ticket.id);
-    ctx.dispatchEvent(
-      ticket.user_id,
-      `Dein Problem-Ticket #${ticket.id} ("${ticket.title}") ist behoben. ${user_message ? `Für den Nutzer: ${user_message}` : `Was gemacht wurde (technisch, nur sinngemäß und ohne Fachbegriffe weitergeben): ${message}`} Informiere den Nutzer kurz und frag, ob jetzt alles klappt.`,
-    );
+    ctx.notify.notify({
+      userId: ticket.user_id,
+      key: ticketFinalKey(ticket.id),
+      dedupe: 'once',
+      event: `Dein Problem-Ticket #${ticket.id} ("${ticket.title}") ist behoben. ${user_message ? `Für den Nutzer: ${user_message}` : `Was gemacht wurde (technisch, nur sinngemäß und ohne Fachbegriffe weitergeben): ${message}`} Informiere den Nutzer kurz und frag, ob jetzt alles klappt.`,
+      template: `✅ Dein Problem „${ticket.title}“ (#${ticket.id}) ist behoben.${user_message ? `\n${user_message}` : ''}\nSag gern kurz Bescheid, ob jetzt alles klappt.`,
+    });
     await notifyAdmins(ctx, `✅ *Hermes hat Ticket #${ticket.id} gelöst* („${ticket.title}“)\n${message}\n\n${who} bekommt Bescheid.`);
   } else if (status === 'working') {
-    if (user_message) ctx.dispatchEvent(ticket.user_id, `Zwischenstand zu Problem-Ticket #${ticket.id} ("${ticket.title}"): ${user_message} Gib das kurz weiter.`);
+    if (user_message) {
+      ctx.notify.notify({
+        userId: ticket.user_id,
+        key: `ticket:${ticket.id}:working:${createHash('sha256').update(user_message).digest('hex').slice(0, 12)}`,
+        dedupe: 24 * 3_600_000,
+        event: `Zwischenstand zu Problem-Ticket #${ticket.id} ("${ticket.title}"): ${user_message} Gib das kurz weiter.`,
+        template: `ℹ️ Zwischenstand zu „${ticket.title}“ (#${ticket.id}): ${user_message}`,
+      });
+    }
     await notifyAdmins(ctx, `🤖 *Hermes* zu Ticket #${ticket.id}: ${message}`);
   } else {
-    if (user_message) ctx.dispatchEvent(ticket.user_id, `Update zu Problem-Ticket #${ticket.id} ("${ticket.title}"): ${user_message} ${config.ADMIN_NAME} kümmert sich weiter darum. Gib das kurz weiter.`);
+    if (user_message) {
+      ctx.notify.notify({
+        userId: ticket.user_id,
+        key: `ticket:${ticket.id}:failed`,
+        dedupe: 'once',
+        event: `Update zu Problem-Ticket #${ticket.id} ("${ticket.title}"): ${user_message} ${config.ADMIN_NAME} kümmert sich weiter darum. Gib das kurz weiter.`,
+        template: `ℹ️ Update zu „${ticket.title}“ (#${ticket.id}): ${user_message}\n${config.ADMIN_NAME} kümmert sich weiter darum.`,
+      });
+    }
     await notifyAdmins(
       ctx,
       `⚠️ *Hermes kommt bei Ticket #${ticket.id} nicht weiter* („${ticket.title}“, ${status === 'needs_admin' ? 'braucht dich' : 'nicht lösbar'})\n${message}\n\nBitte schau selbst drauf. Wenn es läuft: „Ticket ${ticket.id} gelöst“ – dann sage ich ${who} Bescheid.`,

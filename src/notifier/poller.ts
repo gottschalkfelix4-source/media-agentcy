@@ -94,9 +94,9 @@ export class Poller {
       .catch((err: unknown) => this.ctx.logger.warn({ err }, 'Benachrichtigung fehlgeschlagen'));
   }
 
-  /** Deliberately the same for Jellyfin and Plex users: the bot never names a specific media server here. */
+  /** Deliberately the same for Jellyfin, Plex and Silo users: the bot never names a specific media server here. */
   private availableEvent(title: string, type: string, partial: boolean) {
-    const neutral = 'Nenne dabei keinen bestimmten Mediaserver (weder Jellyfin noch Plex), sag einfach, dass es jetzt zum Schauen bereitsteht.';
+    const neutral = 'Nenne dabei keinen bestimmten Mediaserver (weder Jellyfin noch Plex noch Silo), sag einfach, dass es jetzt zum Schauen bereitsteht.';
     return partial
       ? {
           event: `Die angefragte Serie "${title}" ist jetzt *teilweise* verfügbar (erste Folgen/Staffeln sind da, der Rest folgt). Sag dem Nutzer kurz Bescheid. ${neutral}`,
@@ -126,7 +126,7 @@ export class Poller {
     const lastFull = repo.getKv('requests_full_sync');
     const links = repo
       .listUsers('active')
-      .map((u) => [u.id, u.seerr_user_id, u.ombi_username, u.jellyfin_username, u.plex_username].join('|'))
+      .map((u) => [u.id, u.seerr_user_id, u.ombi_username, u.jellyfin_username, u.plex_username, u.silo_username].join('|'))
       .join(',');
     const full = !lastFull || Date.now() - Date.parse(lastFull) > 3_600_000 || repo.getKv('requests_sync_links') !== links;
     const res = await syncRequests(this.ctx, { full });

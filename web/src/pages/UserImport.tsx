@@ -11,14 +11,15 @@ interface Candidate {
   email?: string;
   jellyfin?: { id: string; name: string; disabled: boolean; admin: boolean };
   plex?: { username: string; owner: boolean };
+  silo?: { username: string; owner: boolean; disabled: boolean };
   seerr?: { id: number; name: string };
   existing?: { id: number; name: string; wa_id: string };
 }
 
 interface CandidatesResponse {
-  sources: { jellyfin: boolean; plex: boolean; seerr: boolean };
+  sources: { jellyfin: boolean; plex: boolean; silo: boolean; seerr: boolean };
   candidates: Candidate[];
-  /** Known users whose missing Jellyfin/Seerr accounts were just linked. */
+  /** Known users whose missing Jellyfin/Silo/Seerr accounts were just linked. */
   linked: string[];
   errors: string[];
 }
@@ -71,7 +72,7 @@ export function UserImportPage() {
     const s = search.trim().toLowerCase();
     return candidates
       .filter((c) => filter === 'all' || !c.existing || results[c.key])
-      .filter((c) => !s || [c.name, c.email, c.jellyfin?.name, c.plex?.username, c.seerr?.name].some((v) => v?.toLowerCase().includes(s)));
+      .filter((c) => !s || [c.name, c.email, c.jellyfin?.name, c.plex?.username, c.silo?.username, c.seerr?.name].some((v) => v?.toLowerCase().includes(s)));
   }, [candidates, filter, search, results]);
 
   const ready = candidates.filter((c) => !c.existing && phones[c.key]?.trim() && !phoneProblem(phones[c.key]));
@@ -89,6 +90,8 @@ export function UserImportPage() {
             jellyfin_user_id: c.jellyfin?.id,
             jellyfin_username: c.jellyfin?.name,
             plex_username: c.plex?.username,
+            silo_username: c.silo?.username,
+            email: c.email,
             seerr_user_id: c.seerr?.id,
           })),
         },
@@ -112,7 +115,7 @@ export function UserImportPage() {
   });
 
   const sources = q.data?.sources;
-  const noSources = sources && !sources.jellyfin && !sources.plex && !sources.seerr;
+  const noSources = sources && !sources.jellyfin && !sources.plex && !sources.silo && !sources.seerr;
 
   return (
     <>
@@ -121,7 +124,7 @@ export function UserImportPage() {
       </Link>
       <PageHeader
         title="Nutzer importieren"
-        subtitle="Konten aus Jellyfin, Plex und Jellyseerr übernehmen. Trag die WhatsApp-Nummer ein, nur Zeilen mit Nummer werden importiert."
+        subtitle="Konten aus Jellyfin, Plex, Silo und Jellyseerr übernehmen. Trag die WhatsApp-Nummer ein, nur Zeilen mit Nummer werden importiert."
         actions={
           <Button icon={<RefreshCw className={cx('size-4', q.isFetching && 'animate-spin')} />} onClick={() => void q.refetch()} disabled={q.isFetching}>
             Neu laden
@@ -139,7 +142,7 @@ export function UserImportPage() {
       ) : noSources ? (
         <Card>
           <EmptyState icon={<Server className="size-6" />} title="Keine Medienserver eingerichtet">
-            Trag zuerst Jellyfin, Plex oder Jellyseerr in den{' '}
+            Trag zuerst Jellyfin, Plex, Silo oder Jellyseerr in den{' '}
             <Link to="/settings?group=jellyfin" className="text-accent hover:underline">
               Einstellungen
             </Link>{' '}
@@ -160,6 +163,7 @@ export function UserImportPage() {
             <div className="flex flex-wrap gap-1.5 text-xs text-fg-3">
               {sources?.jellyfin && <Badge>Jellyfin</Badge>}
               {sources?.plex && <Badge>Plex</Badge>}
+              {sources?.silo && <Badge>Silo</Badge>}
               {sources?.seerr && <Badge>Jellyseerr</Badge>}
             </div>
             <div className="relative ml-auto w-full sm:w-64">
@@ -253,6 +257,13 @@ function CandidateRow({
               <Badge tone="warn">
                 Plex · {c.plex.username}
                 {c.plex.owner && ' (Besitzer)'}
+              </Badge>
+            )}
+            {c.silo && (
+              <Badge tone={c.silo.disabled ? 'neutral' : 'ok'} title={c.silo.disabled ? 'In Silo deaktiviert' : undefined}>
+                Silo · {c.silo.username}
+                {c.silo.owner && ' (Besitzer)'}
+                {c.silo.disabled && ' (deaktiviert)'}
               </Badge>
             )}
             {c.seerr && <Badge tone="violet">Jellyseerr · #{c.seerr.id}</Badge>}

@@ -41,7 +41,7 @@ function matcher(users: User[]) {
           (!!lc(by.plexUsername) && lc(u.plex_username) === lc(by.plexUsername)),
       ),
     ombi: (name?: string) =>
-      lc(name) ? users.filter((u) => [u.ombi_username, u.jellyfin_username, u.plex_username].some((v) => lc(v) === lc(name))) : [],
+      lc(name) ? users.filter((u) => [u.ombi_username, u.jellyfin_username, u.plex_username, u.silo_username].some((v) => lc(v) === lc(name))) : [],
   };
 }
 

@@ -4,7 +4,7 @@ import type { RecentItem } from '../integrations/http.js';
 
 /**
  * Weekly "new on the server" message: fixed text (no LLM), same content for everyone, sent to all active
- * users who didn't opt out. Jellyfin is the source when configured, otherwise Plex.
+ * users who didn't opt out. Jellyfin is the source when configured, otherwise Plex, otherwise Silo.
  */
 
 export const DIGEST_DAYS = ['so', 'mo', 'di', 'mi', 'do', 'fr', 'sa'] as const;
@@ -18,8 +18,8 @@ export interface NewOnServer {
 
 export async function collectNew(services: Services, days = 7): Promise<NewOnServer> {
   const since = new Date(Date.now() - days * 86_400_000);
-  const source = services.jellyfin ?? services.plex;
-  if (!source) throw new Error('Weder Jellyfin noch Plex konfiguriert');
+  const source = services.jellyfin ?? services.plex ?? services.silo;
+  if (!source) throw new Error('Weder Jellyfin noch Plex noch Silo konfiguriert');
   return groupNew(await source.recentlyAdded(since));
 }
 

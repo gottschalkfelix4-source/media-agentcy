@@ -27,8 +27,8 @@ export type Disruption = ({ kind: 'maintenance' } & Maintenance) | ({ kind: 'out
 const NOTICE_EVERY_MS = 2 * 3_600_000;
 /** Consecutive failed pings before an outage counts (one hiccup is not an outage). */
 const FAILS_BEFORE_OUTAGE = 2;
-const MEDIA_SERVERS = ['jellyfin', 'plex'] as const;
-const SERVICE_LABEL: Record<string, string> = { jellyfin: 'Jellyfin', plex: 'Plex' };
+const MEDIA_SERVERS = ['jellyfin', 'plex', 'silo'] as const;
+const SERVICE_LABEL: Record<string, string> = { jellyfin: 'Jellyfin', plex: 'Plex', silo: 'Silo' };
 
 const K = { maintenance: 'maintenance', outage: 'outage', fails: 'outage_fails', affected: 'disruption_affected' };
 
@@ -45,7 +45,10 @@ function readJson<T>(repo: Repo, key: string): T | undefined {
 export const getMaintenance = (repo: Repo) => readJson<Maintenance>(repo, K.maintenance);
 export const getOutage = (repo: Repo) => readJson<Outage>(repo, K.outage);
 
-const labels = (services: string[]) => services.map((s) => SERVICE_LABEL[s] ?? s).join(' und ');
+const labels = (services: string[]) => {
+  const names = services.map((s) => SERVICE_LABEL[s] ?? s);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names.at(-1)}` : (names[0] ?? '');
+};
 const time = (iso: string) => new Date(iso).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
 export function currentDisruption(repo: Repo): Disruption | undefined {
@@ -59,7 +62,7 @@ export function currentDisruption(repo: Repo): Disruption | undefined {
 /** An outage of one server doesn't concern users who only use the other one. */
 function concerns(d: Disruption, user: User) {
   if (d.kind === 'maintenance') return true;
-  const own = [user.jellyfin_username && 'jellyfin', user.plex_username && 'plex'].filter(Boolean) as string[];
+  const own = [user.jellyfin_username && 'jellyfin', user.plex_username && 'plex', user.silo_username && 'silo'].filter(Boolean) as string[];
   return own.length === 0 || own.some((s) => d.services.includes(s));
 }
 

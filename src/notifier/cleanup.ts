@@ -35,20 +35,24 @@ export function toProgress(ws: WatchState | undefined): Progress | undefined {
 interface TitleRefs {
   jellyfinId?: string;
   plexKey?: string;
+  siloId?: string;
 }
 
 async function resolveTitle(ctx: AppContext, type: 'movie' | 'tv', tmdbId: number, title: string): Promise<TitleRefs> {
-  const { jellyfin, plex } = ctx.services;
-  const [jf, px] = await Promise.all([
+  const { jellyfin, plex, silo } = ctx.services;
+  const [jf, px, si] = await Promise.all([
     jellyfin ? jellyfin.findByTmdb(type, tmdbId, title).catch(() => undefined) : undefined,
     plex ? plex.findByTmdb(type, tmdbId, title).catch(() => undefined) : undefined,
+    silo ? silo.findByTmdb(type, tmdbId, title).catch(() => undefined) : undefined,
   ]);
-  return { jellyfinId: jf?.id, plexKey: px?.ratingKey };
+  return { jellyfinId: jf?.id, plexKey: px?.ratingKey, siloId: si?.id };
 }
+
+const knownAnywhere = (refs: TitleRefs) => !!(refs.jellyfinId || refs.plexKey || refs.siloId);
 
 /** Progress of a user from every media server they are linked to (the better value counts). undefined = unknown. */
 export async function progressOf(ctx: AppContext, user: User, refs: TitleRefs, type: 'movie' | 'tv'): Promise<Progress | undefined> {
-  const { jellyfin, plex } = ctx.services;
+  const { jellyfin, plex, silo } = ctx.services;
   const found: Progress[] = [];
   if (jellyfin && user.jellyfin_user_id && refs.jellyfinId) {
     const p = toProgress(await jellyfin.watchState(user.jellyfin_user_id, refs.jellyfinId, type));
@@ -56,6 +60,10 @@ export async function progressOf(ctx: AppContext, user: User, refs: TitleRefs, t
   }
   if (plex && user.plex_username && refs.plexKey) {
     const p = toProgress(await plex.watchState(user.plex_username, refs.plexKey, type));
+    if (p) found.push(p);
+  }
+  if (silo && user.silo_username && refs.siloId) {
+    const p = toProgress(await silo.watchState(user.silo_username, refs.siloId));
     if (p) found.push(p);
   }
   if (!found.length) return undefined;
@@ -95,7 +103,7 @@ export async function othersStillOpen(ctx: AppContext, owner: User, type: 'movie
  */
 async function offerable(ctx: AppContext, user: User, r: BotRequest & { tmdb_id: number }, now: Date) {
   const refs = await resolveTitle(ctx, r.media_type, r.tmdb_id, r.title);
-  if (!refs.jellyfinId && !refs.plexKey) return false;
+  if (!knownAnywhere(refs)) return false;
   const mine = await progressOf(ctx, user, refs, r.media_type);
   if (!mine?.complete) return false;
   if (mine.lastPlayed !== undefined && now.getTime() - mine.lastPlayed < ctx.config.CLEANUP_AFTER_DAYS * 86_400_000) return false;
@@ -132,7 +140,7 @@ export async function checkCleanupOffers(ctx: AppContext, notify: Notify, now = 
     .filter((r): r is typeof r & { tmdb_id: number } => !!r.tmdb_id && !!r.notified_at)
     .filter((r) => {
       const u = users.get(r.user_id);
-      return !!u && !u.bot_paused && u.role !== 'admin' && !!(u.jellyfin_user_id || u.plex_username);
+      return !!u && !u.bot_paused && u.role !== 'admin' && !!(u.jellyfin_user_id || u.plex_username || u.silo_username);
     })
     .filter((r) => !repo.cleanupOfferFor(r.user_id, r.tmdb_id, r.media_type))
     .filter((r) => now.getTime() - lastCheck(r) > RECHECK_MS)
@@ -173,6 +181,6 @@ export async function stillDeletable(ctx: AppContext, offer: { user_id: number; 
   const user = ctx.repo.getUser(offer.user_id);
   if (!user) return true;
   const refs = await resolveTitle(ctx, offer.media_type, offer.tmdb_id, offer.title);
-  if (!refs.jellyfinId && !refs.plexKey) return true;
+  if (!knownAnywhere(refs)) return true;
   return !(await othersStillOpen(ctx, user, offer.media_type, offer.tmdb_id, refs));
 }

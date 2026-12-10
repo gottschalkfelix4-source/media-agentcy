@@ -96,6 +96,7 @@ export const updateSettings = defineTool({
 const SERVICE_BASE: Record<keyof Services, string> = {
   jellyfin: 'Jellyfin-API ab Server-Root, z. B. /System/Info, /Library/Refresh, /ScheduledTasks',
   plex: 'Plex-API ab Server-Root, z. B. /library/sections, /status/sessions',
+  silo: 'Silo-API ab Server-Root, z. B. /api/v2/admin/users, /api/v2/admin/sessions, /api/v2/libraries, POST /api/v2/scan (Katalog-Routen brauchen den Header X-Profile-Id, Doku unter /api/v2/docs)',
   seerr: 'Jellyseerr/Overseerr ab /api/v1, z. B. /request?take=20, /settings/main',
   ombi: 'Ombi ab /api, z. B. /v1/Request/movie',
   sonarr: 'Sonarr ab /api/v3, z. B. /queue, /wanted/missing, /command, /system/task',
@@ -111,7 +112,7 @@ ${Object.entries(SERVICE_BASE)
   .join('\n')}
 GET ist immer erlaubt. POST/PUT/DELETE verändern etwas: nur, wenn der Admin es will oder es eindeutig zur Lösung gehört; Löschen vorher bestätigen lassen.`,
   schema: z.object({
-    service: z.enum(['jellyfin', 'plex', 'seerr', 'ombi', 'sonarr', 'radarr']),
+    service: z.enum(['jellyfin', 'plex', 'silo', 'seerr', 'ombi', 'sonarr', 'radarr']),
     method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).default('GET'),
     path: z.string().describe('z. B. /queue'),
     query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),

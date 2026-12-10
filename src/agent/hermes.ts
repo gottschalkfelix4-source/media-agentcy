@@ -31,6 +31,7 @@ function serviceList(c: Config) {
   const urls: [string, string | undefined][] = [
     ['Jellyfin', c.JELLYFIN_URL],
     ['Plex', c.PLEX_URL],
+    ['Silo', c.SILO_URL],
     ['Jellyseerr/Overseerr', c.SEERR_URL],
     ['Ombi', c.OMBI_URL],
     ['Sonarr', c.SONARR_URL],
@@ -50,7 +51,7 @@ function taskText(ctx: AppContext, h: { kind: Handoff['kind']; ticket?: Ticket; 
     const user = repo.getUser(t.user_id);
     const tried = (JSON.parse(t.actions) as { action: string; result: string }[]).map((a) => `- ${fence(a.action)}: ${fence(a.result)}`);
     lines.push(
-      `Problemmeldung von ${config.BOT_NAME}, dem WhatsApp-Support-Bot für ${config.SERVER_NAME} (Jellyfin/Plex).`,
+      `Problemmeldung von ${config.BOT_NAME}, dem WhatsApp-Support-Bot für ${config.SERVER_NAME} (Jellyfin/Plex/Silo).`,
       '',
       `Ticket #${t.id} · Schwere: ${t.severity} · Kategorie: ${t.category}`,
       '',
@@ -60,7 +61,7 @@ function taskText(ctx: AppContext, h: { kind: Handoff['kind']; ticket?: Ticket; 
       '<<<',
       `Titel: ${fence(t.title)}`,
       ...(t.media_ref ? [`Medium: ${fence(t.media_ref)}`] : []),
-      `Gemeldet von: ${fence(user?.display_name ?? user?.push_name ?? 'einem Nutzer')}${user?.jellyfin_username ? ` (Jellyfin: ${fence(user.jellyfin_username)})` : ''}${user?.plex_username ? ` (Plex: ${fence(user.plex_username)})` : ''}`,
+      `Gemeldet von: ${fence(user?.display_name ?? user?.push_name ?? 'einem Nutzer')}${user?.jellyfin_username ? ` (Jellyfin: ${fence(user.jellyfin_username)})` : ''}${user?.plex_username ? ` (Plex: ${fence(user.plex_username)})` : ''}${user?.silo_username ? ` (Silo: ${fence(user.silo_username)})` : ''}`,
       ...(t.diagnosis ? ['', `Diagnose des Bots: ${fence(t.diagnosis)}`] : []),
       ...(tried.length ? ['', 'Bisher passiert:', ...tried] : []),
       '',

@@ -23,7 +23,7 @@ export interface SettingGroup {
   label: string;
   description?: string;
   /** Service whose connection can be tested from this group. */
-  test?: 'llm' | 'jellyfin' | 'plex' | 'seerr' | 'ombi' | 'sonarr' | 'radarr';
+  test?: 'llm' | 'jellyfin' | 'plex' | 'silo' | 'seerr' | 'ombi' | 'sonarr' | 'radarr';
 }
 
 export const GROUPS: SettingGroup[] = [
@@ -41,6 +41,12 @@ export const GROUPS: SettingGroup[] = [
   { id: 'prompt', label: 'Persönlichkeit', description: 'Wie selbstständig der Bot arbeitet und welche Anweisungen er zusätzlich befolgt.' },
   { id: 'jellyfin', label: 'Jellyfin', test: 'jellyfin' },
   { id: 'plex', label: 'Plex', test: 'plex' },
+  {
+    id: 'silo',
+    label: 'Silo',
+    test: 'silo',
+    description: 'Silo über seine eigene API (Port 8080 im Container, nicht der Jellyfin-kompatible Port 8096). Der API-Key muss einem Admin gehören.',
+  },
   { id: 'seerr', label: 'Jellyseerr / Overseerr', test: 'seerr' },
   { id: 'ombi', label: 'Ombi', test: 'ombi' },
   { id: 'sonarr', label: 'Sonarr', test: 'sonarr' },
@@ -116,6 +122,14 @@ export const SETTINGS: SettingDef[] = [
     type: 'bool',
     default: 'false',
     help: 'Beim Freischalten legt der Bot ein Jellyfin-Konto mit Zufallspasswort an, verknüpft es (auch mit Jellyseerr) und schickt die Zugangsdaten per WhatsApp. Nur für Nutzer, die noch kein Jellyfin-Konto verknüpft haben.',
+  },
+  {
+    key: 'ONBOARD_SILO',
+    group: 'onboarding',
+    label: 'Silo-Konto automatisch anlegen',
+    type: 'bool',
+    default: 'false',
+    help: 'Beim Freischalten legt der Bot ein Silo-Konto mit vorläufigem Zufallspasswort an (Silo verlangt beim ersten Anmelden ein eigenes) und schickt die Zugangsdaten per WhatsApp. Silo braucht dafür eine E-Mail-Adresse: Ist keine hinterlegt, fragt der Bot den Nutzer im Chat danach. Nur für Nutzer ohne verknüpftes Silo-Konto.',
   },
   {
     key: 'ONBOARD_GUIDE',
@@ -195,6 +209,9 @@ export const SETTINGS: SettingDef[] = [
   { key: 'JELLYFIN_PUBLIC_URL', group: 'jellyfin', label: 'Öffentliche Adresse', type: 'url', help: 'Wird Nutzern genannt, falls sie fragen.' },
   { key: 'PLEX_URL', group: 'plex', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:32400' },
   { key: 'PLEX_TOKEN', group: 'plex', label: 'X-Plex-Token', type: 'secret' },
+  { key: 'SILO_URL', group: 'silo', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:8080' },
+  { key: 'SILO_API_KEY', group: 'silo', label: 'API-Key', type: 'secret', help: 'Admin → Anmeldung & Sicherheit → API-Schlüssel → Schlüssel erstellen (beginnt mit sa_, Besitzer: ein Admin-Konto, ohne Einschränkung auf Bereiche).' },
+  { key: 'SILO_PUBLIC_URL', group: 'silo', label: 'Öffentliche Adresse', type: 'url', help: 'Wird Nutzern genannt, falls sie fragen.' },
   { key: 'SEERR_URL', group: 'seerr', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:5055' },
   { key: 'SEERR_API_KEY', group: 'seerr', label: 'API-Key', type: 'secret', help: 'Einstellungen → Allgemein' },
   { key: 'SEERR_PUBLIC_URL', group: 'seerr', label: 'Öffentliche Adresse', type: 'url' },
@@ -254,7 +271,7 @@ export const SETTINGS: SettingDef[] = [
   {
     key: 'OUTAGE_DETECTION',
     group: 'disruption',
-    label: 'Ausfälle von Jellyfin/Plex automatisch erkennen',
+    label: 'Ausfälle von Jellyfin/Plex/Silo automatisch erkennen',
     type: 'bool',
     default: 'true',
     help: 'Der Bot pingt die Mediaserver bei jeder Prüfrunde. Zweimal hintereinander nicht erreichbar = Störung: Du bekommst eine Nachricht, Nutzer einen festen Hinweis (ohne KI) und eine Entwarnung, sobald es wieder läuft.',
@@ -291,7 +308,7 @@ export const SETTINGS: SettingDef[] = [
     ],
     help: 'Gilt für Probleme, die der Bot nicht selbst lösen kann und an dich eskaliert. Einzelne Tickets kannst du auch von Hand übergeben.',
   },
-  { key: 'HERMES_OUTAGES', group: 'hermes', label: 'Erkannte Ausfälle von Jellyfin/Plex weitergeben', type: 'bool', default: 'true', help: 'Braucht „Ausfälle automatisch erkennen“ unter Störungen & Wartung.' },
+  { key: 'HERMES_OUTAGES', group: 'hermes', label: 'Erkannte Ausfälle von Jellyfin/Plex/Silo weitergeben', type: 'bool', default: 'true', help: 'Braucht „Ausfälle automatisch erkennen“ unter Störungen & Wartung.' },
   { key: 'HERMES_TIMEOUT_HOURS', group: 'hermes', label: 'Erinnern, wenn Hermes sich nicht meldet (Stunden)', type: 'int', default: '6', help: '0 = nie erinnern.' },
 
   { key: 'NOTIFY_POLL_MINUTES', group: 'notify', label: 'Prüfintervall (Minuten)', type: 'int', default: '5', help: 'Wie oft auf fertige Anfragen und Auto-Fixes geprüft wird.' },
@@ -336,5 +353,5 @@ export const SETTINGS: SettingDef[] = [
 
 export const SETTINGS_BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
 
-export const SERVICE_KEYS = new Set<string>(SETTINGS.filter((s) => ['jellyfin', 'plex', 'seerr', 'ombi', 'sonarr', 'radarr'].includes(s.group)).map((s) => s.key));
+export const SERVICE_KEYS = new Set<string>(SETTINGS.filter((s) => ['jellyfin', 'plex', 'silo', 'seerr', 'ombi', 'sonarr', 'radarr'].includes(s.group)).map((s) => s.key));
 export const LLM_KEYS = new Set<string>(SETTINGS.filter((s) => s.group === 'llm').map((s) => s.key));

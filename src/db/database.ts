@@ -175,6 +175,10 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_cleanup_user ON cleanup_offers(user_id, status);
   `,
+  `
+  ALTER TABLE users ADD COLUMN silo_username TEXT;  -- Silo login account (its profiles count together)
+  ALTER TABLE users ADD COLUMN email TEXT;          -- contact address, needed to create a Silo account
+  `,
 ];
 
 export function openDatabase(file: string): DatabaseSync {

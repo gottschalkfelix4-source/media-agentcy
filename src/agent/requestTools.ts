@@ -225,7 +225,7 @@ async function findInDownloader(ctx: ToolContext, type: MediaType, tmdbId: numbe
 
 /** Whether the title shows up on the media servers. Deliberately one answer for all servers. */
 async function libraryState(ctx: ToolContext, type: MediaType, tmdbId: number, names: string[]): Promise<RequestFacts['library']> {
-  const { jellyfin, plex } = ctx.services;
+  const { jellyfin, plex, silo } = ctx.services;
   const checks: Promise<boolean>[] = [];
   const matches = (name: string) => names.some((n) => titleScore(n, name) >= 0.8);
   if (jellyfin) {
@@ -245,6 +245,17 @@ async function libraryState(ctx: ToolContext, type: MediaType, tmdbId: number, n
         for (const n of names) {
           const hits = await plex.search(n, 8);
           if (hits.some((h) => h.type === (type === 'movie' ? 'movie' : 'show') && matches(h.name))) return true;
+        }
+        return false;
+      })().catch(() => false),
+    );
+  }
+  if (silo) {
+    checks.push(
+      (async () => {
+        for (const n of names) {
+          const hits = await silo.search(n, 5, type === 'movie' ? 'movie' : 'series');
+          if (hits.some((h) => h.tmdbId === String(tmdbId) || matches(h.name))) return true;
         }
         return false;
       })().catch(() => false),
@@ -392,7 +403,7 @@ Der Nutzer wird automatisch benachrichtigt, sobald der Titel verfügbar ist.`,
     note: z.string().max(500).optional().describe('Nur remind_admin: kurzer Hinweis für den Admin, z. B. was check_request ergeben hat'),
   }),
   async run(a, ctx) {
-    const { seerr, radarr, sonarr, jellyfin, plex } = ctx.services;
+    const { seerr, radarr, sonarr, jellyfin, plex, silo } = ctx.services;
     const kvKey = `request_fix:${ctx.user.id}:${a.action}:${a.mediaType}:${a.tmdbId}`;
     if (!ctx.isAdmin) {
       const last = ctx.repo.getKv(kvKey);
@@ -427,6 +438,7 @@ Der Nutzer wird automatisch benachrichtigt, sobald der Titel verfügbar ist.`,
         if (hit?.kind === 'sonarr') await attempt('sonarr', () => sonarr!.rescan(hit.id));
         if (jellyfin) await attempt('jellyfin', () => jellyfin.scanLibrary());
         if (plex) await attempt('plex', () => plex.scanLibrary());
+        if (silo) await attempt('silo', () => silo.scanLibrary());
         if (!Object.keys(r).length) throw new ToolError('Kein Dienst zum Einlesen konfiguriert.');
         result = r;
         break;

@@ -5,7 +5,7 @@
 <h1 align="center">Media Agentcy</h1>
 
 <p align="center">
-  <b>WhatsApp-KI-Assistent für die Nutzer deines Jellyfin-/Plex-Servers</b><br>
+  <b>WhatsApp-KI-Assistent für die Nutzer deines Jellyfin-/Plex-/Silo-Servers</b><br>
   Nimmt Wünsche an, meldet Fertiges, behebt kleine Medienfehler selbst und holt dich nur, wenn's wirklich brennt.
 </p>
 
@@ -28,16 +28,16 @@
 | ⏳ **Hängende Anfragen** | Liegt eine Anfrage länger als 3 Tage, prüft der Bot sie selbst und stößt an, was er kann (neu suchen, Mediathek einlesen, Anfrage wiederholen). Du bekommst eine Sammelnachricht: was er angestoßen hat und was dich braucht |
 | 🧹 **Aufräumen** | Hat ein Nutzer einen Film oder eine beendete Serie selbst angefragt und komplett geschaut und hat sie sonst niemand offen, fragt der Bot ihn (höchstens einmal pro Woche), ob sie gelöscht werden kann. Bei Ja bekommst du eine Freigabe-Nachricht und gibst per Chat „löschen“ oder „behalten“. Erst dann entfernt der Bot den Titel samt Dateien aus Radarr/Sonarr und Jellyseerr. Gefragt wird frühestens `CLEANUP_AFTER_DAYS` Tage (Standard 7) nach dem letzten Schauen. Beides lässt sich in der Web-Oberfläche unter Einstellungen → Aufräumen ändern, abschalten mit `CLEANUP_OFFERS=false` |
 | 🌐 **Webseiten-Anfragen zuordnen** | Anfragen von der Jellyseerr-/Ombi-Webseite landen automatisch beim richtigen Nutzer (über Jellyseerr-ID, Jellyfin-, Plex- oder Ombi-Name) und erscheinen unter *Anfragen*. Schon Fertiges wird still abgelegt, Wartendes gemeldet, sobald es da ist |
-| 🎟️ **Zugang einrichten** | Beim Freischalten legt der Bot auf Wunsch ein Jellyfin-Konto an, übernimmt es nach Jellyseerr und schickt dem Nutzer Benutzername, Passwort und App-Anleitung per WhatsApp. Das Passwort geht nie durch die KI |
-| 🚧 **Störungen & Wartung** | Ist Jellyfin oder Plex nicht erreichbar, merkt der Bot das, sagt dir Bescheid und beantwortet Nutzer mit einem festen Hinweis statt Tickets und Diagnosen. Wartung kündigst du per Klick oder im Admin-Chat an. Danach bekommen alle Betroffenen eine Entwarnung |
+| 🎟️ **Zugang einrichten** | Beim Freischalten legt der Bot auf Wunsch ein Jellyfin-Konto an, übernimmt es nach Jellyseerr und schickt dem Nutzer Benutzername, Passwort und App-Anleitung per WhatsApp. Für Silo genauso: Fehlt die E-Mail-Adresse, die Silo verlangt, fragt der Bot den Nutzer im Chat danach. Das Passwort geht nie durch die KI |
+| 🚧 **Störungen & Wartung** | Ist Jellyfin, Plex oder Silo nicht erreichbar, merkt der Bot das, sagt dir Bescheid und beantwortet Nutzer mit einem festen Hinweis statt Tickets und Diagnosen. Wartung kündigst du per Klick oder im Admin-Chat an. Danach bekommen alle Betroffenen eine Entwarnung |
 | 📬 **Wochenrückblick** | Einmal pro Woche „Neu auf dem Server“: neue Filme und Folgen als feste Nachricht ohne KI-Kosten. Nutzer bestellen ihn mit „Wochenrückblick aus“ ab |
 | 🎙️ **Sprachnachrichten** | Sprachnachrichten werden über einen Whisper-Endpoint (Groq, OpenAI oder lokal) in Text umgewandelt, der Bot antwortet ganz normal |
 | 🛡️ **Missbrauchsschutz** | Der Bot bleibt beim Thema Mediaserver. Hausaufgaben, Texte, Code und Co. lehnt er ab, nach 3 Versuchen pausiert er für die Person bis zu 24 h und sagt dir Bescheid. Dazu Tageslimits für Nachrichten und Tokens und eine Längenbegrenzung für eingefügte Texte |
-| 🛠️ **Problemmeldungen** | Ticket → Diagnose über Radarr/Sonarr/Jellyfin/Plex → kleine Fehler selbst beheben (Datei ersetzen, fehlende Folgen suchen, Rescan, Metadaten) → Nutzer informieren, wenn die neue Datei da ist |
+| 🛠️ **Problemmeldungen** | Ticket → Diagnose über Radarr/Sonarr/Jellyfin/Plex/Silo → kleine Fehler selbst beheben (Datei ersetzen, fehlende Folgen suchen, Rescan, Metadaten) → Nutzer informieren, wenn die neue Datei da ist |
 | 🚨 **Eskalation** | Größere Probleme gehen per WhatsApp an dich. Du sprichst im selben Chat mit dem Agenten, er richtet den Nutzern deine Antworten aus |
 | 🤖 **Hermes Agent** | Ernste Probleme („Streaming geht nicht mehr“) und erkannte Ausfälle gibt der Bot an deinen [Hermes Agent](https://hermes-agent.nousresearch.com) weiter. Hermes sucht die Ursache, repariert und meldet sich zurück. Der Bot sagt dem Nutzer Bescheid, du bekommst jeden Zwischenstand per WhatsApp |
 | 🧠 **Gedächtnis pro Nutzer** | Fakten (Geräte, Vorlieben …), laufende Zusammenfassung früherer Gespräche, Ticket- und Anfrageverlauf |
-| 👥 **Nutzer-Import** | Konten aus Jellyfin, Plex und Jellyseerr auf einen Blick, zusammengeführt pro Person. WhatsApp-Nummer eintragen, importieren, fertig verknüpft |
+| 👥 **Nutzer-Import** | Konten aus Jellyfin, Plex, Silo und Jellyseerr auf einen Blick, zusammengeführt pro Person. WhatsApp-Nummer eintragen, importieren, fertig verknüpft |
 | 🖥️ **Web-Oberfläche** | Nutzer freischalten, Chats mitlesen und übernehmen, Tickets, Token-Verbrauch, alle Einstellungen live, am Handy und am Desktop |
 | 🔌 **KI frei wählbar** | OpenRouter, OpenAI, Anthropic Claude, dein ChatGPT- oder Grok-Abo oder jeder OpenAI-kompatible Endpoint (Ollama, LM Studio, LiteLLM …) |
 
@@ -72,7 +72,7 @@
 
 - **Eine eigene WhatsApp-Nummer für den Bot** (Zweit-SIM oder eSIM, WhatsApp Business geht auch). Die Nummer wird wie WhatsApp Web als „verknüpftes Gerät“ angemeldet.
 - **Einen KI-Anbieter mit Tool-Calling**, z. B. einen [OpenRouter-API-Key](https://openrouter.ai/keys) oder ein lokales Ollama mit einem passenden Modell.
-- Optional die API-Keys deiner Dienste: Jellyfin, Plex, Jellyseerr/Overseerr, Ombi, Sonarr, Radarr ([wo du sie findest](#api-keys)).
+- Optional die API-Keys deiner Dienste: Jellyfin, Plex, Silo, Jellyseerr/Overseerr, Ombi, Sonarr, Radarr ([wo du sie findest](#api-keys)).
 
 ### 1. Template herunterladen
 
@@ -116,7 +116,7 @@ In der Oberfläche auf **WhatsApp** gehen und den QR-Code mit dem **Bot-Handy** 
 
 ### 5. Dienste einrichten
 
-Unter **Einstellungen** KI-Anbieter (mit *Verbindung testen*), Jellyfin/Plex, Jellyseerr/Overseerr, Ombi, Sonarr und Radarr eintragen. Werte gelten sofort, ohne Neustart. Nicht eingetragene Dienste ignoriert der Bot einfach.
+Unter **Einstellungen** KI-Anbieter (mit *Verbindung testen*), Jellyfin/Plex/Silo, Jellyseerr/Overseerr, Ombi, Sonarr und Radarr eintragen. Werte gelten sofort, ohne Neustart. Nicht eingetragene Dienste ignoriert der Bot einfach.
 
 Als URLs funktionieren die internen Adressen, z. B. `http://192.168.1.10:8096` für Jellyfin. Läuft alles im selben Docker-Netz, gehen auch Containernamen.
 
@@ -127,7 +127,7 @@ Als URLs funktionieren die internen Adressen, z. B. `http://192.168.1.10:8096` f
 3. Freischalten per Klick oder im Admin-Chat, z. B. *„Schalte #2 frei, das ist Max, Jellyfin-User max“*. Der Agent schaltet frei, verknüpft Jellyfin- und Jellyseerr-Konto und begrüßt Max.
 4. Hat die Person noch kein Konto: *„Schalte #3 frei und leg ihr ein Jellyfin-Konto an“* oder im Nutzer-Detail **Jellyfin-Konto anlegen**. Der Bot erstellt das Konto, übernimmt es nach Jellyseerr und schickt die Zugangsdaten samt App-Anleitung per WhatsApp. Mit **Einstellungen → Neue Nutzer → Jellyfin-Konto automatisch anlegen** passiert das bei jeder Freischaltung. Legst du jemanden selbst unter **Nutzer → Nutzer hinzufügen** an, gibt es dafür einen Schalter im Dialog (standardmäßig an): Konto, Zugangsdaten und Begrüßung gehen dann sofort raus.
 
-**Oder alle auf einmal importieren:** **Nutzer** → **Aus Medienserver importieren**. Die Seite listet alle Konten aus Jellyfin, Plex und Jellyseerr. Konten derselben Person werden zusammengeführt (über Jellyseerr, Benutzername oder E-Mail). Du trägst nur noch die WhatsApp-Nummern ein (mit Ländervorwahl, z. B. `+49 151 …`) und klickst **Importieren**. Optional schreibt der Bot jedem eine kurze Begrüßung. Ist eine Nummer schon angelegt, werden nur die Konten verknüpft. Plex-Nutzer kommen von plex.tv (dein Konto und die Freunde, mit denen du den Server teilst).
+**Oder alle auf einmal importieren:** **Nutzer** → **Aus Medienserver importieren**. Die Seite listet alle Konten aus Jellyfin, Plex, Silo und Jellyseerr. Konten derselben Person werden zusammengeführt (über Jellyseerr, Benutzername oder E-Mail). Du trägst nur noch die WhatsApp-Nummern ein (mit Ländervorwahl, z. B. `+49 151 …`) und klickst **Importieren**. Optional schreibt der Bot jedem eine kurze Begrüßung. Ist eine Nummer schon angelegt, werden nur die Konten verknüpft. Plex-Nutzer kommen von plex.tv (dein Konto und die Freunde, mit denen du den Server teilst).
 
 Verknüpfte Konten lohnen sich: Anfragen laufen dann im Namen des Nutzers, Anfragen von der Jellyseerr-Webseite werden auch gemeldet, und die Wiedergabe-Diagnose sieht die Sessions des Nutzers.
 
@@ -160,7 +160,7 @@ Nutzer: „TV geht gar nicht mehr“ → Bot: Ticket, Diagnose, Eskalation (Schw
                  └─► du: „✅ Hermes hat Ticket #12 gelöst: …“
 ```
 
-Automatisch übergeben werden eskalierte Tickets ab der eingestellten Schwere (Standard: *hoch*) und erkannte Ausfälle von Jellyfin/Plex. Andere Tickets übergibst du in der Oberfläche (Ticket öffnen → *An Hermes übergeben*) oder im Admin-Chat („Gib Ticket 7 an Hermes“). Meldet sich Hermes nach 6 Stunden nicht, erinnert dich der Bot.
+Automatisch übergeben werden eskalierte Tickets ab der eingestellten Schwere (Standard: *hoch*) und erkannte Ausfälle von Jellyfin/Plex/Silo. Andere Tickets übergibst du in der Oberfläche (Ticket öffnen → *An Hermes übergeben*) oder im Admin-Chat („Gib Ticket 7 an Hermes“). Meldet sich Hermes nach 6 Stunden nicht, erinnert dich der Bot.
 
 **1. Route in Hermes anlegen.** In `~/.hermes/config.yaml` (die Werkzeuge lassen sich nur hier freigeben, nicht per `hermes webhook subscribe`):
 
@@ -197,6 +197,7 @@ Damit Hermes etwas reparieren kann, braucht er Zugriff auf den Server (z. B. SSH
 |---|---|
 | Jellyfin | Dashboard → API-Schlüssel → `+` |
 | Plex | [X-Plex-Token finden](https://support.plex.tv/articles/204059436) |
+| Silo | Admin → Anmeldung & Sicherheit → API-Schlüssel → *Schlüssel erstellen* (Besitzer: ein Admin-Konto, ohne Bereichs-Einschränkung). Als URL die Web-Adresse (Port 8080 im Container), nicht den Jellyfin-kompatiblen Port |
 | Jellyseerr / Overseerr | Einstellungen → Allgemein → API-Schlüssel |
 | Ombi | Einstellungen → Ombi → API-Key |
 | Sonarr / Radarr | Settings → General → API Key |
@@ -244,7 +245,7 @@ docker compose up -d --build
 
 - **Übersicht**: WhatsApp-Status, aktive Bots, wartende Nutzer, eskalierte Tickets, Nachrichten- und Token-Verbrauch, Zustand der Dienste, was gerade läuft. Dazu die Karte *Störungen & Wartung*: erkannte Ausfälle sehen, Wartungshinweis mit Dauer setzen, aufheben und Entwarnung schicken
 - **Nutzer**: alle Nummern mit Status (wartet / aktiv / gesperrt) und Live-Status des jeweiligen Bots (antwortet, sammelt Nachrichten, pausiert, Fehler). Freischalten, sperren, löschen, anlegen
-- **Nutzer importieren**: Konten aus Jellyfin, Plex und Jellyseerr übernehmen, pro Person zusammengeführt, WhatsApp-Nummer eintragen. Bestehende Nutzer werden erkannt und nur verknüpft
+- **Nutzer importieren**: Konten aus Jellyfin, Plex, Silo und Jellyseerr übernehmen, pro Person zusammengeführt, WhatsApp-Nummer eintragen. Bestehende Nutzer werden erkannt und nur verknüpft
 - **Nutzer-Detail**: Chatverlauf wie in WhatsApp, Gedächtnis (Zusammenfassung und Fakten bearbeiten), verknüpfte Konten, Tickets, Anfragen, Token-Verbrauch, laufende Wiedergabe
 - **Übernehmen**: Den Bot eines Nutzers pausieren und selbst schreiben (geht wörtlich vom Bot-Konto raus), oder den Bot deine Nachricht formulieren lassen. Eingehende Nachrichten werden weiter gespeichert, aber nicht beantwortet
 - **Tickets**: Status, Dringlichkeit, Lösung setzen und den Nutzer optional per WhatsApp informieren
@@ -270,6 +271,7 @@ Ein in der Oberfläche gesetzter Wert hat Vorrang vor Umgebungsvariablen. „Zur
 - „Schick allen: Heute 22 Uhr Wartung, ca. 30 min“
 - „Limits von Max zurücksetzen“
 - „Leg Lisa ein Jellyfin-Konto an“
+- „Leg Lisa ein Silo-Konto an“ (ohne bekannte E-Mail-Adresse fragt der Bot sie danach)
 - „Heute Abend Wartung bis ca. 23 Uhr, Festplattentausch“ / „Wartung ist vorbei“
 - „Zeig mir den Wochenrückblick“ / „Schick den Wochenrückblick jetzt raus“
 - „Gib Ticket 7 an Hermes, schau mal nach dem Transcoding“
@@ -279,7 +281,7 @@ Befehle ohne KI: `/hilfe`, `/reset` (Verlauf leeren), `/status` (Admin: Dienste 
 ## So funktioniert's
 
 ```
-WhatsApp (Baileys) ──► Router ──► Agent (LLM + Tools) ──► Jellyfin · Plex · Jellyseerr · Ombi · Sonarr · Radarr
+WhatsApp (Baileys) ──► Router ──► Agent (LLM + Tools) ──► Jellyfin · Plex · Silo · Jellyseerr · Ombi · Sonarr · Radarr
    ▲                    │  ├─ Zugangskontrolle (neue Nummern → Admin)      │
    │                    │  ├─ bündelt Nachrichten, 1 Warteschlange/Nutzer   ▼
    │                    │  └─ Nutzer-Agent  |  Admin-Agent           SQLite: Nutzer, Gedächtnis, Tickets,
@@ -293,7 +295,7 @@ Unter **Persönlichkeit → Arbeitsweise bei Problemen** stellst du ein, wie sel
 
 Der **Admin-Agent** (deine Nummer) kann zusätzlich Nutzer freischalten, sperren und verknüpfen, Tickets verwalten, Nutzern Nachrichten ausrichten, Rundnachrichten schicken, den Systemzustand prüfen und das Gedächtnis aller Nutzer lesen. Außerdem:
 - **Einstellungen per Chat**: „Stell den Wochenrückblick auf Sonntag 19 Uhr“, „Erhöhe das Anfragelimit auf 15“ – er liest und ändert alles, was auf der Einstellungsseite steht (`list_settings`, `update_settings`). Secrets zeigt er nie an. Beim Wechsel von KI-Anbieter oder Modell testet er die neue Verbindung, bevor er speichert.
-- **Freier API-Zugriff** (`service_api`) auf Jellyfin, Plex, Seerr, Ombi, Sonarr und Radarr für alles ohne eigenes Werkzeug.
+- **Freier API-Zugriff** (`service_api`) auf Jellyfin, Plex, Silo, Seerr, Ombi, Sonarr und Radarr für alles ohne eigenes Werkzeug.
 - **Keine Themengrenze** im Admin-Chat, und dauerhafte Wünsche („antworte mir kürzer“) speichert er unter *Eigene Anweisungen für den Admin-Chat*.
 
 ## Sicherheit und Grenzen
@@ -308,7 +310,7 @@ Der **Admin-Agent** (deine Nummer) kann zusätzlich Nutzer freischalten, sperren
 - Baileys ist eine **inoffizielle** WhatsApp-Bibliothek. Der Bot verschickt nur Antworten und Benachrichtigungen, mit Abstand zwischen den Nachrichten. Für Massen-Broadcasts ist er nicht gedacht.
 - Das **ChatGPT-Abo** läuft über OpenAIs „Sign in with ChatGPT“ für Open-Source-Apps. Das ist bei OpenAI noch eine Vorschau; Einschränkungen siehe [Preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
 - Das **Grok-Abo** nutzt xAIs Anmeldung per Code (OAuth Device Flow) mit dem gemeinsamen Client, den xAI für Fremd-Apps wie Hermes Agent, OpenClaw und OpenCode bereitstellt – auf der Bestätigungsseite kann deshalb „Grok CLI“ stehen. Eine eigene Registrierung für Apps bietet xAI nicht an.
-- Gegen echte Server noch nicht getestet: Ombi (deren API ist uneinheitlich), Plex-Details, ChatGPT- und Grok-Anbieter. Die automatischen Tests decken Jellyseerr, Radarr und Jellyfin mit einem Fake-Server ab.
+- Gegen echte Server noch nicht getestet: Ombi (deren API ist uneinheitlich), Plex-Details, ChatGPT- und Grok-Anbieter. Die automatischen Tests decken Jellyseerr, Radarr, Jellyfin und Silo mit einem Fake-Server ab. Silo ist noch vor Version 1.0, seine API kann sich ändern. Bei Silo zählen alle Profile eines Kontos zusammen.
 
 ## Entwicklung
 
@@ -364,7 +366,7 @@ Ein neues Paket auf ghcr.io ist zuerst privat. Damit Unraid es ohne Login ziehen
 src/
   agent/        Agent-Schleife, Prompts, Nutzer- & Admin-Tools
   db/           SQLite-Schema + Repository
-  integrations/ Jellyfin, Plex, Jellyseerr/Overseerr, Ombi, Sonarr, Radarr
+  integrations/ Jellyfin, Plex, Silo, Jellyseerr/Overseerr, Ombi, Sonarr, Radarr
   llm/          OpenAI-kompatibel (OpenRouter/OpenAI/custom), Anthropic (Messages API), ChatGPT-Abo (Sign in with ChatGPT), Grok-Abo (xAI Device Flow)
   messaging/    Router: Onboarding, Zugriff, Debounce, Warteschlangen
   notifier/     Poller: fertige Anfragen, Auto-Fix-Follow-up

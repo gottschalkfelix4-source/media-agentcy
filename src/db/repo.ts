@@ -15,6 +15,8 @@ export interface User {
   jellyfin_user_id: string | null;
   jellyfin_username: string | null;
   plex_username: string | null;
+  silo_username: string | null;
+  email: string | null;
   seerr_user_id: number | null;
   ombi_username: string | null;
   summary: string | null;
@@ -146,6 +148,8 @@ const USER_FIELDS = [
   'jellyfin_user_id',
   'jellyfin_username',
   'plex_username',
+  'silo_username',
+  'email',
   'seerr_user_id',
   'ombi_username',
   'summary',
@@ -224,12 +228,12 @@ export class Repo {
     }
     const like = `%${s.toLowerCase()}%`;
     return this.get<User>(
-      `SELECT * FROM users WHERE lower(display_name) = ? OR lower(push_name) = ? OR lower(jellyfin_username) = ? OR lower(plex_username) = ?
+      `SELECT * FROM users WHERE lower(display_name) = ? OR lower(push_name) = ? OR lower(jellyfin_username) = ? OR lower(plex_username) = ? OR lower(silo_username) = ?
        UNION ALL
-       SELECT * FROM users WHERE lower(display_name) LIKE ? OR lower(push_name) LIKE ? OR lower(jellyfin_username) LIKE ? OR lower(plex_username) LIKE ?
+       SELECT * FROM users WHERE lower(display_name) LIKE ? OR lower(push_name) LIKE ? OR lower(jellyfin_username) LIKE ? OR lower(plex_username) LIKE ? OR lower(silo_username) LIKE ?
        LIMIT 1`,
-      s.toLowerCase(), s.toLowerCase(), s.toLowerCase(), s.toLowerCase(),
-      like, like, like, like,
+      s.toLowerCase(), s.toLowerCase(), s.toLowerCase(), s.toLowerCase(), s.toLowerCase(),
+      like, like, like, like, like,
     );
   }
 
@@ -239,13 +243,14 @@ export class Repo {
 
   /**
    * Users behind an Ombi request. A stored Ombi name wins; users without one are matched by their Jellyfin/Plex
-   * name (Ombi users often sign in with those accounts).
+   * /Silo name (Ombi users often sign in with those accounts).
    */
   usersByOmbiName(name: string) {
     const exact = this.all<User>("SELECT * FROM users WHERE lower(ombi_username) = lower(?) AND status = 'active'", name);
     if (exact.length) return exact;
     return this.all<User>(
-      "SELECT * FROM users WHERE ombi_username IS NULL AND (lower(jellyfin_username) = lower(?) OR lower(plex_username) = lower(?)) AND status = 'active'",
+      "SELECT * FROM users WHERE ombi_username IS NULL AND (lower(jellyfin_username) = lower(?) OR lower(plex_username) = lower(?) OR lower(silo_username) = lower(?)) AND status = 'active'",
+      name,
       name,
       name,
     );

@@ -3,7 +3,7 @@ import type { User } from '../db/repo.js';
 import { pingAll } from '../integrations/index.js';
 import { limitStatus, resetLimits } from './abuse.js';
 import { userLabel } from './context.js';
-import { onboardOnApproval, onboardUser, type OnboardResult } from './onboarding.js';
+import { isEmail, onboardOnApproval, onboardSilo, onboardUser, type OnboardResult } from './onboarding.js';
 import { handToHermes, hermesAuto, hermesEnabled } from './hermes.js';
 import { getOutage, setMaintenance } from '../notifier/outage.js';
 import { collectNew, digestRecipients, digestText, sendDigest } from '../notifier/digest.js';
@@ -41,6 +41,8 @@ function userOverview(u: User) {
     role: u.role,
     jellyfin: u.jellyfin_username,
     plex: u.plex_username,
+    silo: u.silo_username,
+    email: u.email,
     seerrUserId: u.seerr_user_id,
     ombi: u.ombi_username,
     lastSeen: u.last_seen_at,
@@ -88,7 +90,7 @@ const resetUserLimits = defineTool({
 const setUserStatus = defineTool({
   name: 'set_user_status',
   description:
-    'Schaltet einen Nutzer frei (active), sperrt ihn (blocked) oder setzt ihn auf pending. Bei Freischaltung bekommt der Nutzer eine Begrüßung und – wenn eingestellt oder createAccount=true – automatisch ein Jellyfin-Konto samt Zugangsdaten.',
+    'Schaltet einen Nutzer frei (active), sperrt ihn (blocked) oder setzt ihn auf pending. Bei Freischaltung bekommt der Nutzer eine Begrüßung und – wenn eingestellt oder createAccount=true – automatisch ein Jellyfin-Konto samt Zugangsdaten. Ist "Silo-Konto automatisch anlegen" an, kommt ein Silo-Konto dazu (fehlt die E-Mail-Adresse, fragt der Bot den Nutzer danach).',
   schema: z.object({
     user: userRef,
     status: z.enum(['active', 'blocked', 'pending']),
@@ -115,8 +117,10 @@ const setUserStatus = defineTool({
 function onboardSummary(r: OnboardResult) {
   return {
     jellyfinUser: r.jellyfin?.username,
+    siloUser: r.silo?.username,
+    siloWaitingForEmail: r.siloWaitingForEmail,
     seerrUserId: r.seerrUserId,
-    credentialsSent: !!r.jellyfin && !r.errors.some((e) => e.startsWith('Zugangsdaten')),
+    credentialsSent: !!(r.jellyfin || r.silo) && !r.errors.some((e) => e.startsWith('Zugangsdaten')),
     errors: r.errors.length ? r.errors : undefined,
   };
 }
@@ -153,6 +157,30 @@ const digestTool = defineTool({
   },
 });
 
+const createSiloAccountAdmin = defineTool({
+  name: 'create_silo_account',
+  description:
+    'Legt für einen Nutzer ein Silo-Konto an (Benutzername aus seinem Namen, vorläufiges Zufallspasswort, Silo verlangt beim ersten Anmelden ein neues) und schickt ihm die Zugangsdaten direkt per WhatsApp. Silo braucht eine E-Mail-Adresse: ohne email (und ohne gespeicherte Adresse) fragt der Bot den Nutzer im Chat danach und legt das Konto an, sobald er sie nennt.',
+  schema: z.object({ user: userRef, email: z.string().trim().optional() }),
+  async run({ user, email }, ctx) {
+    if (!ctx.services.silo) throw new ToolError('Silo ist nicht konfiguriert.');
+    const u = resolveUser(ctx, user);
+    if (u.silo_username) throw new ToolError(`${userLabel(u)} hat schon ein Silo-Konto (${u.silo_username}).`);
+    if (u.status !== 'active') throw new ToolError(`${userLabel(u)} ist noch nicht freigeschaltet (set_user_status).`);
+    if (email && !isEmail(email)) throw new ToolError('Keine gültige E-Mail-Adresse.');
+    const r = await onboardSilo(ctx, u, email).catch((err: Error) => {
+      throw new ToolError(`Silo: ${err.message.slice(0, 300)}`);
+    });
+    if (r.siloWaitingForEmail) {
+      if (ctx.turn.quiet) return { ok: true, waitingForEmail: true, note: 'Vorgemerkt. Der Bot fragt den Nutzer bei seiner nächsten Nachricht nach der E-Mail-Adresse.' };
+      ctx.dispatchEvent(u.id, `[Silo-Konto] ${ctx.config.ADMIN_NAME} möchte dir ein Silo-Konto einrichten. ${r.note}`);
+      return { ok: true, waitingForEmail: true, note: 'Der Nutzer wird nach seiner E-Mail-Adresse gefragt, das Konto entsteht, sobald er antwortet.' };
+    }
+    if (!r.silo) throw new ToolError(r.errors.join('; ') || 'Konto konnte nicht angelegt werden.');
+    return { ok: true, user: userLabel(ctx.repo.getUser(u.id)!), ...onboardSummary(r) };
+  },
+});
+
 const createJellyfinAccount = defineTool({
   name: 'create_jellyfin_account',
   description:
@@ -171,12 +199,14 @@ const createJellyfinAccount = defineTool({
 const linkUser = defineTool({
   name: 'link_user',
   description:
-    'Verknüpft einen WhatsApp-Nutzer mit seinen Konten (Jellyfin-/Plex-Benutzername, Jellyseerr-User-ID, Ombi-Name). Jellyfin-ID und Seerr-ID werden automatisch über den Namen gesucht.',
+    'Verknüpft einen WhatsApp-Nutzer mit seinen Konten (Jellyfin-/Plex-/Silo-Benutzername, Jellyseerr-User-ID, Ombi-Name). Jellyfin-ID und Seerr-ID werden automatisch über den Namen gesucht.',
   schema: z.object({
     user: userRef,
     displayName: z.string().optional(),
     jellyfinUsername: z.string().optional(),
     plexUsername: z.string().optional(),
+    siloUsername: z.string().optional(),
+    email: z.string().trim().optional().describe('E-Mail-Adresse des Nutzers (braucht Silo zum Anlegen eines Kontos)'),
     seerrUserId: z.number().int().optional(),
     ombiUsername: z.string().optional(),
   }),
@@ -187,6 +217,15 @@ const linkUser = defineTool({
     if (a.displayName) patch.display_name = a.displayName;
     if (a.plexUsername) patch.plex_username = a.plexUsername;
     if (a.ombiUsername) patch.ombi_username = a.ombiUsername;
+    if (a.email) {
+      if (!isEmail(a.email)) throw new ToolError('Keine gültige E-Mail-Adresse.');
+      patch.email = a.email;
+    }
+    if (a.siloUsername) {
+      const su = ctx.services.silo ? (await ctx.services.silo.users()).find((x) => x.username.toLowerCase() === a.siloUsername!.toLowerCase()) : undefined;
+      patch.silo_username = su?.username ?? a.siloUsername;
+      if (ctx.services.silo && !su) notes.push(`Silo-Konto "${a.siloUsername}" nicht gefunden`);
+    }
     if (a.jellyfinUsername) {
       patch.jellyfin_username = a.jellyfinUsername;
       if (ctx.services.jellyfin) {
@@ -196,8 +235,8 @@ const linkUser = defineTool({
       }
     }
     if (a.seerrUserId) patch.seerr_user_id = a.seerrUserId;
-    else if (ctx.services.seerr && (a.jellyfinUsername || a.plexUsername)) {
-      const su = await ctx.services.seerr.findUserByName((a.jellyfinUsername ?? a.plexUsername)!);
+    else if (ctx.services.seerr && (a.jellyfinUsername || a.plexUsername || a.siloUsername)) {
+      const su = await ctx.services.seerr.findUserByName((a.jellyfinUsername ?? a.plexUsername ?? a.siloUsername)!);
       if (su) patch.seerr_user_id = su.id;
       else notes.push('Kein passender Jellyseerr-User gefunden');
     }
@@ -208,12 +247,13 @@ const linkUser = defineTool({
 
 const listMediaAccounts = defineTool({
   name: 'list_media_accounts',
-  description: 'Listet die Konten in Jellyfin und Jellyseerr (hilfreich zum Verknüpfen von Nutzern).',
+  description: 'Listet die Konten in Jellyfin, Silo und Jellyseerr (hilfreich zum Verknüpfen von Nutzern).',
   schema: z.object({}),
   async run(_a, ctx) {
-    const { jellyfin, seerr } = ctx.services;
+    const { jellyfin, silo, seerr } = ctx.services;
     return {
       jellyfin: jellyfin ? await jellyfin.users().catch((e: Error) => e.message) : undefined,
+      silo: silo ? await silo.users().catch((e: Error) => e.message) : undefined,
       seerr: seerr
         ? await seerr
             .users()
@@ -409,11 +449,11 @@ const forgetUserFact = defineTool({
 
 const userPlayback = defineTool({
   name: 'user_playback',
-  description: 'Wiedergabe-Sessions und Jellyfin-Aktivitäten eines bestimmten Nutzers.',
+  description: 'Wiedergabe-Sessions (Jellyfin, Plex, Silo) und Jellyfin-Aktivitäten eines bestimmten Nutzers.',
   schema: z.object({ user: userRef }),
   async run({ user }, ctx) {
     const u = resolveUser(ctx, user);
-    return playbackInfo(ctx, u.jellyfin_user_id, u.plex_username);
+    return playbackInfo(ctx, u);
   },
 });
 
@@ -451,6 +491,7 @@ const serverActivity = defineTool({
 
 export const adminTools: Tool[] = [
   createJellyfinAccount,
+  createSiloAccountAdmin,
   setMaintenanceTool,
   digestTool,
   // shared media tools (run without per-user limits for admins)

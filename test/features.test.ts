@@ -131,6 +131,83 @@ test('onboarding: Jellyfin + Jellyseerr account, the password only goes out via 
   assert.equal(linked.seerr_user_id, 42);
 });
 
+test('Silo onboarding: no e-mail yet → the bot asks, the address creates the account, the password only goes out via WhatsApp', async () => {
+  const { onboardOnApproval } = await import('../src/agent/onboarding.js');
+  const { userSystemPrompt } = await import('../src/agent/prompts.js');
+  const config = app.ctx.config as { ONBOARD_SILO: boolean; ONBOARD_JELLYFIN: boolean };
+  const siloCreated: { username: string; email: string; password: string }[] = [];
+  app.ctx.services.silo = {
+    publicUrl: 'https://silo.example',
+    users: async () => [{ id: '1', username: 'tina.berg' }],
+    async createUser(username: string, email: string, password: string) {
+      if (email === 'vergeben@example.com') throw new Error('Silo: HTTP 409 {"error":"conflict","detail":"email already in use"}');
+      siloCreated.push({ username, email, password });
+      return { id: '7', username };
+    },
+  } as never;
+  config.ONBOARD_SILO = true;
+  let seq = 0;
+  const call = (name: string, args: unknown) => () => ({ content: null, toolCalls: [{ id: `s${++seq}`, name, arguments: JSON.stringify(args) }] });
+  const toolResult = (msgs: ChatMessage[]) => String(msgs.filter((m) => m.role === 'tool').at(-1)?.content ?? '');
+  try {
+    const u = app.repo.createUser('4915100000109', { status: 'active', display_name: 'Tina Berg' });
+
+    // approval without an address: nothing is created yet, the bot is told to ask
+    const r = await onboardOnApproval(app.ctx, u, false);
+    assert.equal(r?.siloWaitingForEmail, true);
+    assert.match(r!.note!, /E-Mail-Adresse/);
+    assert.equal(siloCreated.length, 0);
+    const prompt = userSystemPrompt(app.ctx.config, app.ctx.services, app.repo, app.repo.getUser(u.id)!);
+    assert.match(prompt, /Silo-Konto \(wartet auf E-Mail-Adresse\)/);
+    assert.match(prompt, /create_silo_account/);
+
+    // the user answers with a taken address, then with a free one
+    let seen = '';
+    script.push(call('create_silo_account', { email: 'vergeben@example.com' }), (m) => {
+      seen = toolResult(m);
+      return { content: 'Die Adresse kennt Silo schon. Hast du eine andere?', toolCalls: [] };
+    });
+    await write(u.wa_id, 'vergeben@example.com');
+    assert.match(seen, /kennt diese E-Mail-Adresse schon/);
+    assert.equal(app.repo.getUser(u.id)!.silo_username, null);
+
+    script.push(call('create_silo_account', { email: 'tina@example.com' }), (m) => {
+      seen = toolResult(m);
+      return { content: 'Erledigt, schau in die Nachricht oben.', toolCalls: [] };
+    });
+    await write(u.wa_id, 'nimm tina@example.com');
+    assert.equal(siloCreated.length, 1);
+    assert.deepEqual({ ...siloCreated[0], password: undefined }, { username: 'tina.berg2', email: 'tina@example.com', password: undefined });
+    const pw = siloCreated[0].password;
+    assert.equal(pw.length, 12);
+    const credentials = sent.filter((x) => x.to === u.wa_id).find((x) => x.text.includes('Silo-Zugang'))!.text;
+    assert.match(credentials, new RegExp(`Vorläufiges Passwort: ${pw}`));
+    assert.match(credentials, /Adresse: https:\/\/silo\.example/);
+    assert.ok(!seen.includes(pw), 'the LLM never sees the password');
+    assert.ok(!app.repo.recentMessages(u.id, 20).some((m) => m.content.includes(pw)), 'history keeps no password');
+    const linked = app.repo.getUser(u.id)!;
+    assert.equal(linked.silo_username, 'tina.berg2');
+    assert.equal(linked.email, 'tina@example.com');
+    assert.doesNotMatch(userSystemPrompt(app.ctx.config, app.ctx.services, app.repo, linked), /wartet auf E-Mail-Adresse/);
+
+    // without an open account offer the tool refuses: users cannot create accounts on their own
+    const { userTools } = await import('../src/agent/userTools.js');
+    const tool = userTools.find((t) => t.name === 'create_silo_account')!;
+    const other = app.repo.createUser('4915100000110', { status: 'active', display_name: 'Ungefragt' });
+    const ctx = { ...app.ctx, user: other, isAdmin: false, turn: { startedAt: Date.now(), sent: [], quiet: true } };
+    await assert.rejects(tool.run({ email: 'x@example.com' } as never, ctx as never), /kein Silo-Konto vorgesehen/);
+
+    // a stored address is used right away at approval
+    const known = app.repo.createUser('4915100000111', { status: 'active', display_name: 'Karl Ko', email: 'karl@example.com' });
+    const r2 = await onboardOnApproval(app.ctx, known, false);
+    assert.equal(r2?.silo?.username, 'karl.ko');
+    assert.equal(siloCreated.at(-1)!.email, 'karl@example.com');
+  } finally {
+    config.ONBOARD_SILO = false;
+    delete app.ctx.services.silo;
+  }
+});
+
 test('voice messages are transcribed after the access checks, too long ones are not', async () => {
   const { config } = app.ctx;
   Object.assign(config, {

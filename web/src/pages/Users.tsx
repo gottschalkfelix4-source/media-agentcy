@@ -40,7 +40,7 @@ function AddUserModal({ open, onClose }: { open: boolean; onClose: () => void })
   const withAccount = canOnboard && onboard;
   const create = useMutation({
     mutationFn: () =>
-      api<User & { onboarding?: { jellyfinUser?: string; errors: string[] } }>('/users', {
+      api<User & { onboarding?: { jellyfinUser?: string; siloUser?: string; siloWaitingForEmail?: boolean; errors: string[] } }>('/users', {
         body: { phone, display_name: name.trim() || undefined, status, onboard: withAccount || undefined },
       }),
     onSuccess: (u) => {
@@ -48,7 +48,16 @@ function AddUserModal({ open, onClose }: { open: boolean; onClose: () => void })
       if (withAccount) void queryClient.invalidateQueries({ queryKey: ['media-accounts'] });
       const o = u.onboarding;
       if (o?.errors.length) toast(`Nutzer angelegt – ${o.errors.join('; ')}`, 'danger');
-      else toast(o?.jellyfinUser ? `Nutzer angelegt, Jellyfin-Konto ${o.jellyfinUser} verschickt` : 'Nutzer angelegt');
+      else
+        toast(
+          [
+            o?.jellyfinUser ? `Nutzer angelegt, Jellyfin-Konto ${o.jellyfinUser} verschickt` : 'Nutzer angelegt',
+            o?.siloUser && `Silo-Konto ${o.siloUser} verschickt`,
+            o?.siloWaitingForEmail && 'für das Silo-Konto fragt der Bot nach der E-Mail-Adresse',
+          ]
+            .filter(Boolean)
+            .join(', '),
+        );
       onClose();
       navigate(`/users/${u.id}`);
     },
@@ -121,7 +130,7 @@ export function UsersPage() {
     const s = search.trim().toLowerCase();
     return (q.data ?? [])
       .filter((u) => (filter === 'all' ? true : filter === 'busy' ? u.runtime.state !== 'idle' : u.status === filter))
-      .filter((u) => !s || [u.display_name, u.push_name, u.wa_id, u.jellyfin_username, u.plex_username].some((v) => v?.toLowerCase().includes(s)))
+      .filter((u) => !s || [u.display_name, u.push_name, u.wa_id, u.jellyfin_username, u.plex_username, u.silo_username].some((v) => v?.toLowerCase().includes(s)))
       .sort((a, b) => {
         // busy first, then pending, then by last activity
         const rank = (u: UserListItem) => (u.runtime.state !== 'idle' ? 0 : u.status === 'pending' ? 1 : 2);
@@ -206,7 +215,7 @@ export function UsersPage() {
                       </p>
                     </div>
                     <div className="hidden shrink-0 flex-col items-end gap-1 text-xs text-fg-3 md:flex">
-                      <span>{[u.jellyfin_username && 'Jellyfin', u.plex_username && 'Plex', u.seerr_user_id && 'Seerr'].filter(Boolean).join(' · ') || 'kein Konto verknüpft'}</span>
+                      <span>{[u.jellyfin_username && 'Jellyfin', u.plex_username && 'Plex', u.silo_username && 'Silo', u.seerr_user_id && 'Seerr'].filter(Boolean).join(' · ') || 'kein Konto verknüpft'}</span>
                       <span className="tabular-nums">
                         {u.message_count} Nachr. · {fmtTokens(u.tokens_30d)} Tokens
                       </span>

@@ -315,6 +315,7 @@ function MemoryTab({ d }: { d: UserDetail }) {
 
 interface MediaAccounts {
   jellyfin?: { id: string; name: string }[];
+  silo?: { id: string; name: string }[];
   seerr?: { id: number; name: string }[];
   errors: string[];
 }
@@ -328,6 +329,8 @@ function ProfileTab({ d }: { d: UserDetail }) {
       role: u.role,
       jellyfin_username: u.jellyfin_username ?? '',
       plex_username: u.plex_username ?? '',
+      silo_username: u.silo_username ?? '',
+      email: u.email ?? '',
       seerr_user_id: u.seerr_user_id === null ? '' : String(u.seerr_user_id),
       ombi_username: u.ombi_username ?? '',
     }),
@@ -346,6 +349,8 @@ function ProfileTab({ d }: { d: UserDetail }) {
         role: form.role,
         jellyfin_username: form.jellyfin_username || null,
         plex_username: form.plex_username || null,
+        silo_username: form.silo_username || null,
+        email: form.email.trim() || null,
         seerr_user_id: form.seerr_user_id ? Number(form.seerr_user_id) : null,
         ombi_username: form.ombi_username || null,
       },
@@ -353,8 +358,20 @@ function ProfileTab({ d }: { d: UserDetail }) {
     );
 
   const jf = accounts.data?.jellyfin;
+  const silo = accounts.data?.silo;
   const seerr = accounts.data?.seerr;
   const [confirmOnboard, setConfirmOnboard] = useState(false);
+  const onboardSilo = useMutation({
+    mutationFn: () =>
+      api<{ siloUser?: string; siloWaitingForEmail: boolean; errors: string[] }>(`/users/${u.id}/onboard-silo`, { body: { email: form.email.trim() || undefined } }),
+    onSuccess: (r) => {
+      if (r.siloWaitingForEmail) toast('Der Bot fragt den Nutzer jetzt nach seiner E-Mail-Adresse und legt das Konto danach an');
+      else toast(r.errors.length ? `Silo-Konto ${r.siloUser} angelegt – ${r.errors.join('; ')}` : `Silo-Konto ${r.siloUser} angelegt, Zugangsdaten verschickt`, r.errors.length ? 'danger' : 'ok');
+      invalidateUser(u.id);
+      void queryClient.invalidateQueries({ queryKey: ['media-accounts'] });
+    },
+    onError: toastError,
+  });
   const onboard = useMutation({
     mutationFn: () => api<{ jellyfinUser?: string; errors: string[] }>(`/users/${u.id}/onboard`, { body: {} }),
     onSuccess: (r) => {
@@ -409,6 +426,36 @@ function ProfileTab({ d }: { d: UserDetail }) {
           </Field>
           <Field label="Plex-Benutzer">
             <Input value={form.plex_username} onChange={(e) => set('plex_username')(e.target.value)} placeholder="Plex-Benutzername" />
+          </Field>
+          <Field label="Silo-Konto" help="Alle Profile dieses Kontos zählen zusammen (Wiedergaben, Gesehen-Status).">
+            {silo ? (
+              <Select value={form.silo_username} onChange={(e) => set('silo_username')(e.target.value)}>
+                <option value="">– nicht verknüpft –</option>
+                {silo.map((a) => (
+                  <option key={a.id} value={a.name}>
+                    {a.name}
+                  </option>
+                ))}
+                {form.silo_username && !silo.some((a) => a.name === form.silo_username) && <option value={form.silo_username}>{form.silo_username} (nicht gefunden)</option>}
+              </Select>
+            ) : (
+              <Input value={form.silo_username} onChange={(e) => set('silo_username')(e.target.value)} placeholder="Silo-Benutzername" />
+            )}
+            {silo && !u.silo_username && !form.silo_username && u.status === 'active' && (
+              <Button
+                size="sm"
+                className="mt-2"
+                icon={<KeyRound className="size-3.5" />}
+                loading={onboardSilo.isPending}
+                title={form.email.trim() ? `Mit ${form.email.trim()} anlegen` : 'Ohne E-Mail-Adresse fragt der Bot den Nutzer im Chat danach'}
+                onClick={() => onboardSilo.mutate()}
+              >
+                Silo-Konto anlegen
+              </Button>
+            )}
+          </Field>
+          <Field label="E-Mail-Adresse" help="Braucht Silo zum Anlegen eines Kontos. Fehlt sie, fragt der Bot den Nutzer danach.">
+            <Input type="email" value={form.email} onChange={(e) => set('email')(e.target.value)} placeholder="name@example.com" />
           </Field>
           <Field label="Jellyseerr-/Overseerr-Konto" help="Anfragen werden in seinem Namen gestellt.">
             {seerr ? (
@@ -578,32 +625,35 @@ function UsageTab({ d }: { d: UserDetail }) {
 }
 
 interface Playback {
-  configured: { jellyfin: boolean; plex: boolean };
+  configured: { jellyfin: boolean; plex: boolean; silo: boolean };
   jellyfin: {
     sessions: { user?: string; client?: string; device?: string; lastActivity?: string; nowPlaying?: string; playMethod?: string; transcodeReasons?: string[] }[] | { error: string };
     activity: { date: string; type: string; severity: string; name: string; detail?: string }[] | { error: string };
   } | null;
   plex: { sessions: { title: string; player: string; state?: string; video: string; audio: string }[] | { error: string } } | null;
+  silo: {
+    sessions: { profile?: string; client?: string; title?: string; paused: boolean; method?: string; video?: string; audio?: string; reasons?: string[] }[] | { error: string };
+  } | null;
 }
 
 function PlaybackTab({ d }: { d: UserDetail }) {
   const q = useQuery({ queryKey: ['playback', d.user.id], queryFn: () => api<Playback>(`/users/${d.user.id}/playback`), refetchInterval: 30_000 });
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorBox error={q.error} />;
-  const { jellyfin, plex, configured } = q.data;
-  if (!configured.jellyfin && !configured.plex)
+  const { jellyfin, plex, silo, configured } = q.data;
+  if (!configured.jellyfin && !configured.plex && !configured.silo)
     return (
       <Card>
-        <EmptyState icon={<Clapperboard className="size-6" />} title="Jellyfin/Plex nicht eingerichtet">
-          Trage unter <Link to="/settings?group=jellyfin" className="text-accent hover:underline">Einstellungen → Jellyfin</Link> bzw. Plex die Zugangsdaten ein.
+        <EmptyState icon={<Clapperboard className="size-6" />} title="Kein Medienserver eingerichtet">
+          Trage unter <Link to="/settings?group=jellyfin" className="text-accent hover:underline">Einstellungen → Jellyfin</Link>, Plex oder Silo die Zugangsdaten ein.
         </EmptyState>
       </Card>
     );
-  if (!jellyfin && !plex)
+  if (!jellyfin && !plex && !silo)
     return (
       <Card>
         <EmptyState icon={<Clapperboard className="size-6" />} title="Kein Medienkonto verknüpft">
-          Wähle unter „Profil & Konten“ ein Jellyfin-Konto aus der Liste oder trage einen Plex-Benutzer ein.
+          Wähle unter „Profil & Konten“ ein Jellyfin- oder Silo-Konto aus der Liste oder trage einen Plex-Benutzer ein.
         </EmptyState>
       </Card>
     );
@@ -666,6 +716,28 @@ function PlaybackTab({ d }: { d: UserDetail }) {
                   <p className="text-xs text-fg-3">
                     {s.player} · Video: {s.video} · Audio: {s.audio}
                     {s.state === 'paused' ? ' · pausiert' : ''}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+      {silo && (
+        <Card title="Silo – aktuelle Wiedergabe" padded={false}>
+          {'error' in silo.sessions ? (
+            <div className="p-4"><ErrorBox error={silo.sessions.error} /></div>
+          ) : silo.sessions.length === 0 ? (
+            <EmptyState title="Gerade nicht aktiv" />
+          ) : (
+            <ul className="divide-y divide-line">
+              {silo.sessions.map((s, i) => (
+                <li key={i} className="px-4 py-2.5 text-[13px]">
+                  <p className="font-medium">{s.title ?? <span className="text-fg-3">Unbekannter Titel</span>}</p>
+                  <p className="text-xs text-fg-3">
+                    {[s.profile && `Profil ${s.profile}`, s.client, s.method].filter(Boolean).join(' · ')}
+                    {s.reasons?.length ? ` · Umwandlung: ${s.reasons.join(', ')}` : ''}
+                    {s.paused ? ' · pausiert' : ''}
                   </p>
                 </li>
               ))}
@@ -755,7 +827,31 @@ export function UserDetailPage({ id }: { id: number }) {
         <div className="flex flex-wrap items-center gap-2">
           {u.status === 'pending' && (
             <>
-              <Button variant="primary" loading={patch.isPending} icon={<CheckCircle2 className="size-4" />} onClick={() => patch.mutate({ status: 'active' }, { onSuccess: () => toast('Freigeschaltet – der Bot begrüßt den Nutzer') })}>
+              <Button variant="primary" loading={patch.isPending} icon={<CheckCircle2 className="size-4" />} onClick={() =>
+                  patch.mutate(
+                    { status: 'active' },
+                    {
+                      onSuccess: (r) => {
+                        const o = (r as { onboarding?: { jellyfinUser?: string; siloUser?: string; siloWaitingForEmail: boolean; errors: string[] } }).onboarding;
+                        const parts = [
+                          o?.jellyfinUser && `Jellyfin-Konto ${o.jellyfinUser}`,
+                          o?.siloUser && `Silo-Konto ${o.siloUser}`,
+                        ].filter(Boolean);
+                        toast(
+                          [
+                            'Freigeschaltet – der Bot begrüßt den Nutzer',
+                            parts.length && `${parts.join(' und ')} verschickt`,
+                            o?.siloWaitingForEmail && 'für das Silo-Konto fragt er nach der E-Mail-Adresse',
+                            o?.errors.length && o.errors.join('; '),
+                          ]
+                            .filter(Boolean)
+                            .join(', '),
+                          o?.errors.length ? 'danger' : 'ok',
+                        );
+                      },
+                    },
+                  )
+                }>
                 Freischalten
               </Button>
               <Button variant="danger-ghost" icon={<Ban className="size-4" />} onClick={() => setConfirm('block')}>

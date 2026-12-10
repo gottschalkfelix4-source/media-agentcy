@@ -34,7 +34,7 @@ import {
 } from '../components/ui';
 import { Link } from '../router';
 
-const SERVICE_NAMES: Record<string, string> = { jellyfin: 'Jellyfin', plex: 'Plex', seerr: 'Jellyseerr', ombi: 'Ombi', sonarr: 'Sonarr', radarr: 'Radarr' };
+const SERVICE_NAMES: Record<string, string> = { jellyfin: 'Jellyfin', plex: 'Plex', silo: 'Silo', seerr: 'Jellyseerr', ombi: 'Ombi', sonarr: 'Sonarr', radarr: 'Radarr' };
 
 interface NowPlaying {
   sessions: { server: string; user?: string; userId?: number; title?: string; device?: string; method?: string; paused?: boolean }[];
@@ -160,7 +160,7 @@ function ServicesCard() {
       ) : entries.length === 0 ? (
         <EmptyState title="Keine Dienste eingerichtet">
           <Link to="/settings?group=jellyfin" className="text-accent-text underline">
-            Jellyfin, Plex, Seerr & Co. verbinden
+            Jellyfin, Plex, Silo, Seerr & Co. verbinden
           </Link>
         </EmptyState>
       ) : (

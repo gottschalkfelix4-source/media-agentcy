@@ -173,3 +173,25 @@ test('waits CLEANUP_AFTER_DAYS after the last playback and can be switched off',
   assert.equal(made.length, 1);
   assert.equal(app.repo.getCleanupOffer(made[0])!.title, 'Gerade gesehen');
 });
+
+test('Silo users: progress comes from Silo, an unseen Silo title is not offered', async () => {
+  const siloSeen: Record<string, [number, number]> = { 'movie-tmdb-500': [1, 1], 'movie-tmdb-501': [0, 1] };
+  app.ctx.services.silo = {
+    findByTmdb: async (_t: string, tmdbId: number) => ({ id: `movie-tmdb-${tmdbId}`, tmdbId: String(tmdbId) }),
+    watchState: async (username: string, itemId: string) => {
+      assert.equal(username, 'sara');
+      const [p, t] = siloSeen[itemId] ?? [0, 1];
+      return { played: p, total: t };
+    },
+  } as never;
+  const sara = app.repo.createUser('4915100000105', { status: 'active', display_name: 'Sara', silo_username: 'sara' });
+  request(sara.id, 501, 'movie', 'Noch offen');
+  request(sara.id, 500, 'movie', 'Auf Silo gesehen');
+  app.repo.setKv('cleanup_last_run', '2000-01-01T00:00:00Z');
+  try {
+    const made = await checkCleanupOffers(app.ctx, () => {}, noon);
+    assert.deepEqual(made.map((id) => app.repo.getCleanupOffer(id)!.title), ['Auf Silo gesehen']);
+  } finally {
+    delete app.ctx.services.silo;
+  }
+});

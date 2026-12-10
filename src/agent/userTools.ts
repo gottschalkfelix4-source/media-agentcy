@@ -7,6 +7,7 @@ import { notifyAdmins, userLabel } from './context.js';
 import { offTopic } from './abuse.js';
 import { handToHermes, hermesAuto } from './hermes.js';
 import { answerCleanup } from './cleanupTools.js';
+import { isEmail, MAX_SILO_ATTEMPTS_PER_DAY, onboardSilo, siloAccountPending } from './onboarding.js';
 import { checkRequest, requestFix } from './requestTools.js';
 import { ensureTicket } from './tickets.js';
 import { defineTool, ToolError, type Tool, type ToolContext } from './tool.js';
@@ -32,7 +33,7 @@ export const searchMedia = defineTool({
     type: mediaType.optional(),
   }),
   async run({ query, type }, ctx) {
-    const { seerr, ombi, jellyfin, plex } = ctx.services;
+    const { seerr, ombi, jellyfin, plex, silo } = ctx.services;
     let results: { tmdbId: number; mediaType: 'movie' | 'tv'; title: string; status: string }[] | undefined;
     if (seerr) results = await seerr.search(query);
     else if (ombi) results = await ombi.search(query);
@@ -43,6 +44,7 @@ export const searchMedia = defineTool({
       note: 'Kein Anfragesystem konfiguriert – nur Bibliothekssuche möglich.',
       jellyfin: jellyfin ? await safe(() => jellyfin.search(query, 'Movie,Series')) : undefined,
       plex: plex ? await safe(() => plex.search(query)) : undefined,
+      silo: silo ? await safe(() => silo.search(query)) : undefined,
     };
   },
 });
@@ -204,13 +206,14 @@ export const myRequests = defineTool({
 
 export const checkLibrary = defineTool({
   name: 'check_library',
-  description: 'Sucht direkt in den Bibliotheken von Jellyfin und Plex, ob ein Titel vorhanden ist (inkl. Item-IDs für Diagnose/Refresh).',
+  description: 'Sucht direkt in den Bibliotheken von Jellyfin, Plex und Silo, ob ein Titel vorhanden ist (inkl. Item-IDs für Diagnose/Refresh).',
   schema: z.object({ query: z.string() }),
   async run({ query }, ctx) {
-    const { jellyfin, plex } = ctx.services;
+    const { jellyfin, plex, silo } = ctx.services;
     return {
       jellyfin: jellyfin ? await safe(() => jellyfin.search(query)) : 'nicht konfiguriert',
       plex: plex ? await safe(() => plex.search(query)) : 'nicht konfiguriert',
+      silo: silo ? await safe(() => silo.search(query)) : 'nicht konfiguriert',
     };
   },
 });
@@ -244,7 +247,7 @@ export const reportProblem = defineTool({
 export const diagnoseMedia = defineTool({
   name: 'diagnose_media',
   description:
-    'Prüft einen Titel technisch: Status in Radarr/Sonarr (Datei vorhanden, Qualität, Sprachen, Codecs), laufende Downloads, Download-Historie (Fehler) und den Eintrag in Jellyfin/Plex. Liefert IDs für fix_media.',
+    'Prüft einen Titel technisch: Status in Radarr/Sonarr (Datei vorhanden, Qualität, Sprachen, Codecs), laufende Downloads, Download-Historie (Fehler) und den Eintrag in Jellyfin/Plex/Silo. Liefert IDs für fix_media.',
   schema: z.object({
     type: mediaType,
     title: z.string().optional(),
@@ -253,7 +256,7 @@ export const diagnoseMedia = defineTool({
     episode: z.number().int().optional(),
   }),
   async run({ type, title, tmdbId, season, episode }, ctx) {
-    const { radarr, sonarr, jellyfin, plex } = ctx.services;
+    const { radarr, sonarr, jellyfin, plex, silo } = ctx.services;
     if (!title && !tmdbId) throw new ToolError('title oder tmdbId angeben');
     const label = `${title ?? `TMDB ${tmdbId}`}${season !== undefined ? ` S${season}${episode !== undefined ? `E${episode}` : ''}` : ''}`;
     const ticket = ensureTicket(ctx, {
@@ -315,6 +318,13 @@ export const diagnoseMedia = defineTool({
         return type === 'movie' ? plex.item(hits[0].ratingKey) : hits[0];
       });
     }
+    if (silo && q) {
+      out.silo = await safe(async () => {
+        const hits = (await silo.search(q, 5, type === 'movie' ? 'movie' : 'series')).filter((h) => titleScore(q, h.name) >= 0.5);
+        if (!hits.length) return 'nicht in Silo-Bibliothek gefunden';
+        return silo.item(hits[0].id);
+      });
+    }
     return out;
   },
 });
@@ -326,12 +336,16 @@ export const checkPlayback = defineTool({
   schema: z.object({}),
   async run(_args, ctx) {
     const ticket = ensureTicket(ctx, { title: 'Wiedergabeproblem', description: 'Automatisch angelegt bei der Prüfung der Wiedergabe', category: 'playback' });
-    return { ...(ticket ? { ticketId: ticket.id } : {}), ...(await playbackInfo(ctx, ctx.user.jellyfin_user_id, ctx.user.plex_username)) };
+    return { ...(ticket ? { ticketId: ticket.id } : {}), ...(await playbackInfo(ctx, ctx.user)) };
   },
 });
 
-export async function playbackInfo(ctx: ToolContext, jellyfinUserId: string | null, plexUsername: string | null) {
-  const { jellyfin, plex } = ctx.services;
+export async function playbackInfo(
+  ctx: ToolContext,
+  user: { jellyfin_user_id: string | null; plex_username: string | null; silo_username: string | null },
+) {
+  const { jellyfin, plex, silo } = ctx.services;
+  const { jellyfin_user_id: jellyfinUserId, plex_username: plexUsername, silo_username: siloUsername } = user;
   const out: Record<string, unknown> = {};
   if (jellyfin) {
     if (!jellyfinUserId) out.jellyfin = 'Nutzer ist nicht mit einem Jellyfin-Konto verknüpft (Admin muss link_user ausführen).';
@@ -342,6 +356,9 @@ export async function playbackInfo(ctx: ToolContext, jellyfinUserId: string | nu
   }
   if (plex) {
     out.plexSessions = plexUsername ? await safe(() => plex.sessions(plexUsername)) : 'kein Plex-Benutzername verknüpft';
+  }
+  if (silo) {
+    out.siloSessions = siloUsername ? await safe(() => silo.sessions(siloUsername)) : 'kein Silo-Konto verknüpft';
   }
   return out;
 }
@@ -366,7 +383,7 @@ export const fixMedia = defineTool({
 - replace_file: aktuelle Datei löschen und neue Version suchen (defekte Datei, Abbrüche, falsche Sprache, Ton asynchron, sehr schlechte Qualität). Nur EINMAL pro Ticket.
 - search_missing: fehlende Datei/Folgen suchen lassen.
 - rescan: Radarr/Sonarr + Mediaserver-Bibliothek neu einlesen (Titel fehlt in App obwohl Datei da).
-- refresh_metadata: Metadaten/Poster in Jellyfin/Plex neu laden (falsches Bild/Titel/Beschreibung).
+- refresh_metadata: Metadaten/Poster in Jellyfin/Plex/Silo neu laden (falsches Bild/Titel/Beschreibung).
 - retry_download: hängenden oder fehlerhaften Download (queueIds aus check_downloads/diagnose_media) abbrechen, Release sperren und automatisch eine andere Version suchen lassen.`,
   schema: z.object({
     ticketId: z.number().int().optional().describe('Ticket aus report_problem/diagnose_media (fehlt es, legt das System eins an)'),
@@ -378,11 +395,12 @@ export const fixMedia = defineTool({
     season: z.number().int().optional(),
     jellyfinItemId: z.string().optional(),
     plexRatingKey: z.string().optional(),
+    siloItemId: z.string().optional().describe('Silo-ID aus diagnose_media/check_library'),
     label: z.string().describe('Menschlich lesbarer Titel, z.B. "Dune (2021)" oder "The Office S03E05"'),
     reason: z.string().describe('Warum diese Aktion'),
   }),
   async run(a, ctx) {
-    const { radarr, sonarr, jellyfin, plex } = ctx.services;
+    const { radarr, sonarr, jellyfin, plex, silo } = ctx.services;
     let ticket = a.ticketId ? ctx.repo.getTicket(a.ticketId) : undefined;
     if (!ctx.isAdmin) {
       if (ticket && ticket.user_id !== ctx.user.id) throw new ToolError('Das Ticket gehört nicht zu diesem Nutzer.');
@@ -453,6 +471,7 @@ export const fixMedia = defineTool({
         if (a.arrId && a.type === 'tv' && sonarr) r.sonarr = await safe(() => sonarr.rescan(a.arrId!));
         if (jellyfin) r.jellyfin = await safe(() => (a.jellyfinItemId ? jellyfin.refreshItem(a.jellyfinItemId) : jellyfin.scanLibrary()));
         if (plex) r.plex = await safe(() => plex.scanLibrary());
+        if (silo) r.silo = await safe(() => silo.scanLibrary());
         result = r;
         break;
       }
@@ -478,9 +497,10 @@ export const fixMedia = defineTool({
         const r: Record<string, unknown> = {};
         if (a.jellyfinItemId && jellyfin) r.jellyfin = await safe(() => jellyfin.refreshItem(a.jellyfinItemId!));
         if (a.plexRatingKey && plex) r.plex = await safe(() => plex.refreshItem(a.plexRatingKey!));
+        if (a.siloItemId && silo) r.silo = await safe(() => silo.refreshItem(a.siloItemId!));
         if (a.arrId && a.type === 'movie' && radarr) r.radarr = await safe(() => radarr.refresh(a.arrId!));
         if (a.arrId && a.type === 'tv' && sonarr) r.sonarr = await safe(() => sonarr.refresh(a.arrId!));
-        if (!Object.keys(r).length) throw new ToolError('Keine Item-ID angegeben (jellyfinItemId/plexRatingKey/arrId).');
+        if (!Object.keys(r).length) throw new ToolError('Keine Item-ID angegeben (jellyfinItemId/plexRatingKey/siloItemId/arrId).');
         result = r;
         break;
       }
@@ -624,6 +644,35 @@ export const whatsNew = defineTool({
   },
 });
 
+export const createSiloAccount = defineTool({
+  name: 'create_silo_account',
+  description:
+    'Legt das vorgesehene Silo-Konto für diesen Nutzer an, sobald er seine E-Mail-Adresse genannt hat. Nur verwenden, wenn im Kontext steht, dass ein Silo-Konto auf seine E-Mail-Adresse wartet. Die Zugangsdaten gehen direkt per WhatsApp an ihn, du siehst das Passwort nicht.',
+  schema: z.object({ email: z.string().trim().describe('E-Mail-Adresse genau so, wie der Nutzer sie geschrieben hat') }),
+  async run({ email }, ctx) {
+    if (!ctx.services.silo) throw new ToolError('Silo ist nicht eingerichtet.');
+    if (ctx.user.silo_username) throw new ToolError('Der Nutzer hat schon ein Silo-Konto.');
+    if (!siloAccountPending(ctx, ctx.user.id)) throw new ToolError('Für diesen Nutzer ist kein Silo-Konto vorgesehen. Ein neues Konto kann nur der Admin freigeben.');
+    if (!isEmail(email)) throw new ToolError('Das sieht nicht nach einer gültigen E-Mail-Adresse aus. Frag den Nutzer noch einmal.');
+    if (ctx.repo.countActionsSince(ctx.user.id, 'silo_account_failed', '-1 day') >= MAX_SILO_ATTEMPTS_PER_DAY) {
+      throw new ToolError('Heute hat das Anlegen schon mehrmals nicht geklappt. Sag dem Nutzer, dass sich der Admin darum kümmert, und eskaliere.');
+    }
+    try {
+      const r = await onboardSilo(ctx, ctx.user, email);
+      ctx.user = ctx.repo.getUser(ctx.user.id) ?? ctx.user;
+      void notifyAdmins(ctx, `🎟️ Silo-Konto *${r.silo?.username}* für ${userLabel(ctx.user)} angelegt (${email}).${r.errors.length ? `\n⚠️ ${r.errors.join('; ')}` : ''}`);
+      return { ok: true, username: r.silo?.username, credentialsSent: !r.errors.some((e) => e.startsWith('Zugangsdaten')), note: r.note, errors: r.errors.length ? r.errors : undefined };
+    } catch (err) {
+      const msg = (err as Error).message;
+      throw new ToolError(
+        /409|already|exist|vergeben|taken|conflict/i.test(msg)
+          ? 'Silo kennt diese E-Mail-Adresse schon (vielleicht hat der Nutzer bereits ein Konto). Frag nach einer anderen Adresse oder ob er schon ein Konto hat; dann an den Admin eskalieren, damit er es verknüpft.'
+          : `Silo hat das Konto nicht angelegt: ${msg.slice(0, 200)}`,
+      );
+    }
+  },
+});
+
 export const setDigest = defineTool({
   name: 'set_digest',
   description: 'Wochenrückblick ("Neu auf dem Server", einmal pro Woche) für diesen Nutzer an- oder abbestellen, z.B. bei "Wochenrückblick aus".',
@@ -659,7 +708,7 @@ export const checkServer = defineTool({
 
 export const serviceStatus = defineTool({
   name: 'service_status',
-  description: 'Prüft, ob die Server-Dienste (Jellyfin, Plex, Anfragesystem, Downloader) erreichbar sind.',
+  description: 'Prüft, ob die Server-Dienste (Jellyfin, Plex, Silo, Anfragesystem, Downloader) erreichbar sind.',
   schema: z.object({}),
   async run(_a, ctx) {
     const res = await pingAll(ctx.services);
@@ -689,6 +738,7 @@ export const userTools: Tool[] = [
   checkServer,
   whatsNew,
   setDigest,
+  createSiloAccount,
   answerCleanup,
   offTopic,
 ] as unknown as Tool[];

@@ -151,6 +151,12 @@ test('settings: removing a media server switches it off without a restart', asyn
   await req('PUT', '/settings', { values: { PLEX_URL: '' } });
   assert.equal(app.ctx.services.plex, undefined);
   await req('PUT', '/settings', { values: { PLEX_URL: null, PLEX_TOKEN: null } });
+
+  await req('PUT', '/settings', { values: { SILO_URL: 'http://silo:8090', SILO_API_KEY: 'sa_x' } });
+  assert.ok(app.ctx.services.silo);
+  await req('PUT', '/settings', { values: { SILO_URL: null, SILO_API_KEY: null } });
+  assert.equal(app.ctx.services.silo, undefined);
+  assert.equal((await req('GET', '/user-import/candidates')).json.sources.silo, false);
 });
 
 test('users: create, direct message, takeover keeps the bot quiet', async () => {
@@ -362,7 +368,7 @@ test('create user with Jellyfin account: credentials only via WhatsApp, welcome 
     assert.equal((await req('POST', '/users', { phone: '4915100000077', onboard: true })).status, 400, 'needs a name for the username');
     const r = await req('POST', '/users', { phone: '4915100000077', display_name: 'Lina Schmidt', onboard: true });
     assert.equal(r.status, 200);
-    assert.deepEqual(r.json.onboarding, { jellyfinUser: 'lina.schmidt', errors: [] });
+    assert.deepEqual(r.json.onboarding, { jellyfinUser: 'lina.schmidt', siloWaitingForEmail: false, errors: [] });
     assert.equal(r.json.jellyfin_user_id, 'jf-lina');
     assert.ok(!JSON.stringify(r.json).includes(passwords[0]), 'API response has no password');
     const toLina = () => sent.filter((s) => s.to === '4915100000077').map((s) => s.text);

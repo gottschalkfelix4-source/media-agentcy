@@ -4,6 +4,7 @@ import type { User, UserPatch } from '../db/repo.js';
 export interface MediaAccountLists {
   jellyfin?: { id: string; name: string; disabled: boolean; admin: boolean; lastActivity?: string }[];
   plex?: { id: number; username: string; email?: string; owner: boolean }[];
+  silo?: { id: string; username: string; email?: string; owner: boolean; admin: boolean; disabled: boolean; lastActivity?: string }[];
   seerr?: { id: number; displayName?: string; username?: string; email?: string; jellyfinUsername?: string; plexUsername?: string }[];
 }
 
@@ -14,6 +15,7 @@ export interface ImportCandidate {
   email?: string;
   jellyfin?: { id: string; name: string; disabled: boolean; admin: boolean; lastActivity?: string };
   plex?: { username: string; owner: boolean };
+  silo?: { username: string; owner: boolean; disabled: boolean };
   seerr?: { id: number; name: string };
   /** Bot user that is already linked to one of these accounts. */
   existing?: { id: number; name: string; wa_id: string };
@@ -29,7 +31,7 @@ const norm = (s?: string | null) => s?.trim().toLowerCase() || undefined;
 export function mergeAccounts(lists: MediaAccountLists, users: User[]): ImportCandidate[] {
   type Draft = ImportCandidate & { aliases: Set<string> };
   const drafts: Draft[] = [];
-  const place = <K extends 'jellyfin' | 'plex' | 'seerr'>(slot: K, key: string, rawAliases: (string | undefined)[], data: Draft[K], name: string, email?: string) => {
+  const place = <K extends 'jellyfin' | 'plex' | 'silo' | 'seerr'>(slot: K, key: string, rawAliases: (string | undefined)[], data: Draft[K], name: string, email?: string) => {
     const aliases = rawAliases.map(norm).filter((a): a is string => !!a);
     let d = drafts.find((c) => !c[slot] && aliases.some((a) => c.aliases.has(a)));
     if (!d) {
@@ -50,6 +52,7 @@ export function mergeAccounts(lists: MediaAccountLists, users: User[]): ImportCa
     if (s.displayName) d.name = s.displayName;
   }
   for (const p of lists.plex ?? []) place('plex', `plex:${p.id}`, [p.username, p.email], { username: p.username, owner: p.owner }, p.username, p.email);
+  for (const s of lists.silo ?? []) place('silo', `silo:${s.id}`, [s.username, s.email], { username: s.username, owner: s.owner, disabled: s.disabled }, s.username, s.email);
 
   return drafts
     .map(({ aliases: _, ...c }) => {
@@ -60,15 +63,15 @@ export function mergeAccounts(lists: MediaAccountLists, users: User[]): ImportCa
 }
 
 /**
- * The bot user behind a candidate: same account id, or the same user name on Jellyfin or Plex
+ * The bot user behind a candidate: same account id, or the same user name on Jellyfin, Plex or Silo
  * (like the merge above, equal names count as the same person across servers). This also finds
  * users that were only linked to Plex once Plex is gone and just their Jellyfin account is left.
  */
 function findLinkedUser(c: ImportCandidate, users: User[]) {
-  const names = new Set([c.jellyfin?.name, c.plex?.username].map(norm).filter(Boolean));
+  const names = new Set([c.jellyfin?.name, c.plex?.username, c.silo?.username].map(norm).filter(Boolean));
   return (
     users.find((u) => (c.jellyfin && u.jellyfin_user_id === c.jellyfin.id) || (c.seerr && u.seerr_user_id === c.seerr.id)) ??
-    users.find((u) => [u.jellyfin_username, u.plex_username].some((n) => names.has(norm(n))))
+    users.find((u) => [u.jellyfin_username, u.plex_username, u.silo_username].some((n) => names.has(norm(n))))
   );
 }
 
@@ -76,7 +79,7 @@ function findLinkedUser(c: ImportCandidate, users: User[]) {
  * Account links a known bot user is still missing (e.g. users imported from Plex who also have a
  * Jellyfin account). Only fills empty fields and skips accounts another user already has.
  */
-export function missingLinks(candidates: ImportCandidate[], users: User[]): { userId: number; patch: Pick<UserPatch, 'jellyfin_user_id' | 'jellyfin_username' | 'seerr_user_id'> }[] {
+export function missingLinks(candidates: ImportCandidate[], users: User[]): { userId: number; patch: Pick<UserPatch, 'jellyfin_user_id' | 'jellyfin_username' | 'silo_username' | 'seerr_user_id'> }[] {
   const out: ReturnType<typeof missingLinks> = [];
   for (const c of candidates) {
     const u = c.existing && users.find((x) => x.id === c.existing!.id);
@@ -87,6 +90,7 @@ export function missingLinks(candidates: ImportCandidate[], users: User[]): { us
       patch.jellyfin_user_id = c.jellyfin.id;
       patch.jellyfin_username = c.jellyfin.name;
     }
+    if (c.silo && !u.silo_username && !others.some((x) => norm(x.silo_username) === norm(c.silo!.username))) patch.silo_username = c.silo.username;
     if (c.seerr && u.seerr_user_id == null && !others.some((x) => x.seerr_user_id === c.seerr!.id)) patch.seerr_user_id = c.seerr.id;
     if (Object.keys(patch).length) out.push({ userId: u.id, patch });
   }

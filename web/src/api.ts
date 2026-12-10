@@ -69,6 +69,8 @@ export interface User {
   jellyfin_user_id: string | null;
   jellyfin_username: string | null;
   plex_username: string | null;
+  silo_username: string | null;
+  email: string | null;
   seerr_user_id: number | null;
   ombi_username: string | null;
   summary: string | null;

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { App } from '../app.js';
 import { blockedBy, limitStatus, resetLimits } from '../agent/abuse.js';
 import { userLabel } from '../agent/context.js';
-import { onboardOnApproval, onboardUser } from '../agent/onboarding.js';
+import { isEmail, onboardOnApproval, onboardSilo, onboardUser, type OnboardResult } from '../agent/onboarding.js';
 import { handToHermes, hermesEnabled } from '../agent/hermes.js';
 import { config, type Config } from '../config.js';
 import type { TicketStatus, User, UserPatch } from '../db/repo.js';
@@ -46,6 +46,14 @@ const ACTIVE_TICKETS: TicketStatus[] = ['open', 'auto_fixing', 'escalated'];
 
 const importWelcomeEvent = (adminName: string, displayName?: string | null) =>
   `${adminName} hat dich gerade für diesen Nutzer${displayName ? ` (Name: ${displayName})` : ''} eingerichtet. Der Nutzer hat dir noch nie geschrieben und kennt dich noch nicht. Schreib ihm eine kurze erste Nachricht: wer du bist, dass ${adminName} dich eingerichtet hat, und in 2-3 Sätzen, wobei du helfen kannst (Filme/Serien anfragen, Probleme melden, Benachrichtigung wenn Anfragen fertig sind).`;
+
+/** What the web UI gets back about an onboarding, never the password. */
+const onboardingInfo = (r: OnboardResult | undefined) => ({
+  jellyfinUser: r?.jellyfin?.username,
+  siloUser: r?.silo?.username,
+  siloWaitingForEmail: r?.siloWaitingForEmail ?? false,
+  errors: r?.errors ?? [],
+});
 
 const welcomeEvent = (displayName?: string | null, note?: string) =>
   `Der Admin hat dich gerade freigeschaltet. Begrüße den Nutzer kurz${displayName ? ` (Name: ${displayName})` : ''}, stell dich vor und erkläre in 2-3 Sätzen, wobei du helfen kannst (Filme/Serien anfragen, Probleme melden, Benachrichtigung wenn Anfragen fertig sind). Beantworte ggf. auch seine erste Nachricht aus dem Verlauf.${note ? ` ${note}` : ''}`;
@@ -128,6 +136,12 @@ async function testService(target: string, cfg: Config): Promise<string> {
       const r = await plex.ping();
       const sections = await plex.sections();
       return `Verbunden: Plex ${r.version}, ${sections.length} Bibliotheken`;
+    }
+    case 'silo': {
+      const silo = s as NonNullable<Services['silo']>;
+      const r = await silo.ping();
+      const [users, libs] = await Promise.all([silo.users(), silo.libraries()]);
+      return `Verbunden: Silo${r.version ? ` ${r.version}` : ''} als ${r.name ?? '?'}, ${users.length} Konten, ${libs.length} Bibliotheken`;
     }
     case 'seerr': {
       const seerr = s as NonNullable<Services['seerr']>;
@@ -286,8 +300,9 @@ export function createApi(deps: ApiDeps) {
   api.get('/services', async (c) => c.json(await serviceStatus(c.req.query('refresh') === '1')));
 
   api.get('/now-playing', async (c) => {
-    const { jellyfin, plex } = ctx.services;
+    const { jellyfin, plex, silo } = ctx.services;
     const users = repo.listUsers();
+    const bySilo = new Map(users.filter((u) => u.silo_username).map((u) => [u.silo_username!.toLowerCase(), u]));
     const byJf = new Map(users.filter((u) => u.jellyfin_username).map((u) => [u.jellyfin_username!.toLowerCase(), u]));
     const byPlex = new Map(users.filter((u) => u.plex_username).map((u) => [u.plex_username!.toLowerCase(), u]));
     const out: { server: string; user?: string; userId?: number; title?: string; device?: string; method?: string; paused?: boolean }[] = [];
@@ -311,6 +326,17 @@ export function createApi(deps: ApiDeps) {
         }
       } catch (err) {
         errors.push(`Plex: ${errText(err)}`);
+      }
+    }
+    if (silo) {
+      try {
+        for (const s of await silo.sessions()) {
+          const u = s.user ? bySilo.get(s.user.toLowerCase()) : undefined;
+          const who = s.profile && s.profile !== s.user ? `${s.user} (${s.profile})` : s.user;
+          out.push({ server: 'Silo', user: who, userId: u?.id, title: s.title, device: s.client, method: s.method, paused: s.paused });
+        }
+      } catch (err) {
+        errors.push(`Silo: ${errText(err)}`);
       }
     }
     return c.json({ sessions: out, errors });
@@ -352,7 +378,7 @@ export function createApi(deps: ApiDeps) {
     if (!onboard) return c.json(u);
     const onboarding = await onboardOnApproval(ctx, u, true);
     ctx.dispatchEvent(u.id, welcomeEvent(u.display_name, onboarding?.note));
-    return c.json({ ...repo.getUser(u.id), onboarding: { jellyfinUser: onboarding?.jellyfin?.username, errors: onboarding?.errors ?? [] } });
+    return c.json({ ...repo.getUser(u.id), onboarding: onboardingInfo(onboarding) });
   });
 
   api.get('/users/:id', (c) => {
@@ -387,6 +413,13 @@ export function createApi(deps: ApiDeps) {
         jellyfin_username: z.string().trim().nullable().optional(),
         jellyfin_user_id: z.string().trim().nullable().optional(),
         plex_username: z.string().trim().nullable().optional(),
+        silo_username: z.string().trim().nullable().optional(),
+        email: z
+          .string()
+          .trim()
+          .refine((v) => v === '' || isEmail(v), 'Keine gültige E-Mail-Adresse')
+          .nullable()
+          .optional(),
         seerr_user_id: z.number().int().nullable().optional(),
         ombi_username: z.string().trim().nullable().optional(),
         summary: z.string().nullable().optional(),
@@ -418,7 +451,7 @@ export function createApi(deps: ApiDeps) {
       onboarding = await onboardOnApproval(ctx, repo.getUser(id)!, onboard);
       ctx.dispatchEvent(id, welcomeEvent(patch.display_name ?? before.display_name, onboarding?.note));
     }
-    return c.json({ ...repo.getUser(id), ...(onboarding ? { onboarding: { jellyfinUser: onboarding.jellyfin?.username, errors: onboarding.errors } } : {}) });
+    return c.json({ ...repo.getUser(id), ...(onboarding ? { onboarding: onboardingInfo(onboarding) } : {}) });
   });
 
   api.get('/maintenance', (c) =>
@@ -440,6 +473,25 @@ export function createApi(deps: ApiDeps) {
       throw new HttpError(502, `Jellyfin: ${err.message}`);
     });
     return c.json({ user: repo.getUser(u.id), jellyfinUser: r.jellyfin?.username, seerrUserId: r.seerrUserId, errors: r.errors });
+  });
+
+  /**
+   * Create a Silo account and send the credentials. Without an e-mail address (given or stored) the user is
+   * marked as waiting and the bot asks him for it in the chat.
+   */
+  api.post('/users/:id/onboard-silo', async (c) => {
+    const u = getUserOr404(idParam(c));
+    const b = await body(c, z.object({ email: z.string().trim().optional() }));
+    if (!ctx.services.silo) throw new HttpError(400, 'Silo ist nicht konfiguriert');
+    if (u.silo_username) throw new HttpError(409, 'Nutzer hat schon ein Silo-Konto');
+    if (u.status !== 'active') throw new HttpError(400, 'Nutzer erst freischalten');
+    if (b.email && !isEmail(b.email)) throw new HttpError(400, 'Keine gültige E-Mail-Adresse');
+    const r = await onboardSilo(ctx, u, b.email || undefined).catch((err: Error) => {
+      throw new HttpError(502, `Silo: ${err.message}`);
+    });
+    if (r.siloWaitingForEmail) ctx.dispatchEvent(u.id, `[Silo-Konto] ${ctx.config.ADMIN_NAME} möchte dir ein Silo-Konto einrichten. ${r.note}`);
+    repo.logAction(u.id, null, 'web_silo_onboard', { waitingForEmail: !!r.siloWaitingForEmail });
+    return c.json({ user: repo.getUser(u.id), ...onboardingInfo(r) });
   });
 
   api.delete('/users/:id', (c) => {
@@ -503,7 +555,7 @@ export function createApi(deps: ApiDeps) {
 
   api.get('/users/:id/playback', async (c) => {
     const u = getUserOr404(idParam(c));
-    const { jellyfin, plex } = ctx.services;
+    const { jellyfin, plex, silo } = ctx.services;
     const safe = async <T>(fn: () => Promise<T>) => {
       try {
         return await fn();
@@ -512,20 +564,28 @@ export function createApi(deps: ApiDeps) {
       }
     };
     return c.json({
-      configured: { jellyfin: !!jellyfin, plex: !!plex },
+      configured: { jellyfin: !!jellyfin, plex: !!plex, silo: !!silo },
       jellyfin: jellyfin && u.jellyfin_user_id ? { sessions: await safe(() => jellyfin.sessions(u.jellyfin_user_id!)), activity: await safe(() => jellyfin.activity({ userId: u.jellyfin_user_id!, limit: 40 }).then((a) => a.slice(0, 15))) } : null,
       plex: plex && u.plex_username ? { sessions: await safe(() => plex.sessions(u.plex_username!)) } : null,
+      silo: silo && u.silo_username ? { sessions: await safe(() => silo.sessions(u.silo_username!)) } : null,
     });
   });
 
   api.get('/media-accounts', async (c) => {
-    const { jellyfin, seerr } = ctx.services;
-    const out: { jellyfin?: { id: string; name: string }[]; seerr?: { id: number; name: string }[]; errors: string[] } = { errors: [] };
+    const { jellyfin, silo, seerr } = ctx.services;
+    const out: { jellyfin?: { id: string; name: string }[]; silo?: { id: string; name: string }[]; seerr?: { id: number; name: string }[]; errors: string[] } = { errors: [] };
     if (jellyfin) {
       try {
         out.jellyfin = (await jellyfin.users()).map((u) => ({ id: u.id, name: u.name }));
       } catch (err) {
         out.errors.push(`Jellyfin: ${errText(err)}`);
+      }
+    }
+    if (silo) {
+      try {
+        out.silo = (await silo.users()).map((u) => ({ id: u.id, name: u.username }));
+      } catch (err) {
+        out.errors.push(`Silo: ${errText(err)}`);
       }
     }
     if (seerr) {
@@ -541,12 +601,13 @@ export function createApi(deps: ApiDeps) {
   // ---------------------------------------------------------------- user import
 
   api.get('/user-import/candidates', async (c) => {
-    const { jellyfin, plex, seerr } = ctx.services;
+    const { jellyfin, plex, silo, seerr } = ctx.services;
     const lists: MediaAccountLists = {};
     const errors: string[] = [];
     await Promise.all([
       jellyfin && jellyfin.users().then((l) => (lists.jellyfin = l), (err) => errors.push(`Jellyfin: ${errText(err)}`)),
       plex && plex.users().then((l) => (lists.plex = l), (err) => errors.push(`Plex: ${errText(err)}`)),
+      silo && silo.users().then((l) => (lists.silo = l), (err) => errors.push(`Silo: ${errText(err)}`)),
       seerr && seerr.users().then((l) => (lists.seerr = l), (err) => errors.push(`Jellyseerr: ${errText(err)}`)),
     ]);
     const users = repo.listUsers();
@@ -559,7 +620,7 @@ export function createApi(deps: ApiDeps) {
       const u = repo.getUser(userId)!;
       linked.push(u.display_name ?? u.push_name ?? `+${u.wa_id}`);
     }
-    return c.json({ sources: { jellyfin: !!jellyfin, plex: !!plex, seerr: !!seerr }, candidates, linked, errors });
+    return c.json({ sources: { jellyfin: !!jellyfin, plex: !!plex, silo: !!silo, seerr: !!seerr }, candidates, linked, errors });
   });
 
   api.post('/user-import', async (c) => {
@@ -574,6 +635,8 @@ export function createApi(deps: ApiDeps) {
               jellyfin_user_id: z.string().trim().nullish(),
               jellyfin_username: z.string().trim().nullish(),
               plex_username: z.string().trim().nullish(),
+              silo_username: z.string().trim().nullish(),
+              email: z.string().trim().nullish(),
               seerr_user_id: z.number().int().nullish(),
             }),
           )
@@ -600,6 +663,7 @@ export function createApi(deps: ApiDeps) {
       const links: UserPatch = {};
       if (row.jellyfin_username) Object.assign(links, { jellyfin_username: row.jellyfin_username, jellyfin_user_id: row.jellyfin_user_id ?? null });
       if (row.plex_username) links.plex_username = row.plex_username;
+      if (row.silo_username) links.silo_username = row.silo_username;
       if (row.seerr_user_id != null) links.seerr_user_id = row.seerr_user_id;
 
       const existing = repo.getUserByWaId(p.phone);
@@ -611,6 +675,7 @@ export function createApi(deps: ApiDeps) {
             u.id !== existing?.id &&
             ((links.jellyfin_username && u.jellyfin_username?.toLowerCase() === links.jellyfin_username.toLowerCase()) ||
               (links.plex_username && u.plex_username?.toLowerCase() === links.plex_username.toLowerCase()) ||
+              (links.silo_username && u.silo_username?.toLowerCase() === links.silo_username.toLowerCase()) ||
               (links.seerr_user_id != null && u.seerr_user_id === links.seerr_user_id)),
         );
       if (taken) {
@@ -623,6 +688,7 @@ export function createApi(deps: ApiDeps) {
       if (existing) {
         const patch: UserPatch = { ...links };
         if (!existing.display_name && row.display_name) patch.display_name = row.display_name;
+        if (!existing.email && row.email && isEmail(row.email)) patch.email = row.email;
         if (existing.status === 'pending' && b.status === 'active') {
           patch.status = 'active';
           activated = true;
@@ -630,7 +696,7 @@ export function createApi(deps: ApiDeps) {
         repo.updateUser(existing.id, patch);
         userId = existing.id;
       } else {
-        userId = repo.createUser(p.phone, { ...links, display_name: row.display_name || null, status: b.status }).id;
+        userId = repo.createUser(p.phone, { ...links, display_name: row.display_name || null, email: row.email && isEmail(row.email) ? row.email : null, status: b.status }).id;
         activated = b.status === 'active';
       }
       repo.logAction(userId, null, 'web_user_imported', { phone: p.phone, accounts: Object.keys(links), updated: !!existing });
@@ -906,7 +972,7 @@ export function createApi(deps: ApiDeps) {
   });
 
   api.post('/settings/test', async (c) => {
-    const { target, values } = await body(c, z.object({ target: z.enum(['llm', 'jellyfin', 'plex', 'seerr', 'ombi', 'sonarr', 'radarr']), values: patchSchema.shape.values.default({}) }));
+    const { target, values } = await body(c, z.object({ target: z.enum(['llm', 'jellyfin', 'plex', 'silo', 'seerr', 'ombi', 'sonarr', 'radarr']), values: patchSchema.shape.values.default({}) }));
     const preview = settings.preview(values);
     if (!preview.ok) return c.json({ ok: false, message: preview.error });
     try {

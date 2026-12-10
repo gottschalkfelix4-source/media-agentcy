@@ -41,6 +41,7 @@ const schema = z.object({
     ),
   UNKNOWN_USER_POLICY: z.enum(['approval', 'open', 'ignore']).default('approval'),
   ONBOARD_JELLYFIN: bool(false),
+  ONBOARD_SILO: bool(false),
   ONBOARD_GUIDE: optStr,
 
   LLM_PROVIDER: z.enum(['openrouter', 'openai', 'anthropic', 'chatgpt', 'grok', 'custom']).default('openrouter'),
@@ -66,6 +67,9 @@ const schema = z.object({
   JELLYFIN_PUBLIC_URL: url,
   PLEX_URL: url,
   PLEX_TOKEN: optStr,
+  SILO_URL: url,
+  SILO_API_KEY: optStr,
+  SILO_PUBLIC_URL: url,
   SEERR_URL: url,
   SEERR_API_KEY: optStr,
   SEERR_PUBLIC_URL: url,

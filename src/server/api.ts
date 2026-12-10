@@ -15,6 +15,7 @@ import { createServices, enabledServices, pingAll, type Services } from '../inte
 import { createProvider, LLMError } from '../llm/index.js';
 import { chatgptAuth, REDIRECT_URI } from '../llm/chatgptAuth.js';
 import { grokAuth } from '../llm/grokAuth.js';
+import { opencodeGoAuth } from '../llm/opencodeGoAuth.js';
 import { recentLogs } from '../logger.js';
 import { LlmProviders, VALUE_KEYS, type ProviderPatch } from '../settings/providers.js';
 import { GROUPS } from '../settings/registry.js';
@@ -911,7 +912,10 @@ export function createApi(deps: ApiDeps) {
 
   const gpt = () => chatgptAuth(ctx.config.llm.chatgptAuthFile);
   const grok = () => grokAuth(ctx.config.llm.grokAuthFile);
-  const providers = new LlmProviders(repo, settings, (kind) => (kind === 'chatgpt' ? gpt() : grok()).status().connected);
+  const opencodeGo = () => opencodeGoAuth(ctx.config.llm.opencodeGoAuthFile);
+  const providers = new LlmProviders(repo, settings, (kind) =>
+    kind === 'chatgpt' ? gpt().status().connected : kind === 'grok' ? grok().status().connected : opencodeGo().status().connected,
+  );
   const providerDraft = z
     .object(Object.fromEntries(VALUE_KEYS.map((k) => [k, z.string().max(4000).nullable().optional()])) as Record<(typeof VALUE_KEYS)[number], z.ZodOptional<z.ZodNullable<z.ZodString>>>)
     .default({});
@@ -1039,6 +1043,31 @@ export function createApi(deps: ApiDeps) {
     const { revoked } = await grok().logout();
     ctx.logger.info({ revoked }, 'Grok getrennt');
     return c.json({ revoked, status: grok().status() });
+  });
+
+  // ---------------------------------------------------------------- OpenCode Go plan (Console device-code sign-in)
+
+  api.get('/opencode-go', (c) => c.json(opencodeGo().status()));
+
+  api.post('/opencode-go/login', async (c) => c.json(await opencodeGo().startLogin().catch(asBadRequest)));
+
+  api.post('/opencode-go/cancel', (c) => {
+    opencodeGo().cancelLogin();
+    return c.json(opencodeGo().status());
+  });
+
+  api.post('/opencode-go/logout', async (c) => {
+    const { revoked } = await opencodeGo().logout();
+    ctx.logger.info({ revoked }, 'OpenCode Go getrennt');
+    return c.json({ revoked, status: opencodeGo().status() });
+  });
+
+  api.get('/opencode-go/usage', async (c) => {
+    try {
+      return c.json({ usage: await opencodeGo().usage() });
+    } catch (err) {
+      throw new HttpError(502, errText(err));
+    }
   });
 
   return api;

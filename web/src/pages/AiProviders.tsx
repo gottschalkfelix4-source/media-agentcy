@@ -1,7 +1,17 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Copy, Download, ExternalLink, LogOut, Plug, Plus, Save, Trash2, XCircle } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { api, queryClient, type AiProvider, type AiProvidersResponse, type ChatGPTStatus, type GrokStatus, type ProviderKind } from '../api';
+import {
+  api,
+  queryClient,
+  type AiProvider,
+  type AiProvidersResponse,
+  type ChatGPTStatus,
+  type GrokStatus,
+  type OpenCodeGoStatus,
+  type OpenCodeGoUsage,
+  type ProviderKind,
+} from '../api';
 import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Modal, Textarea, Toggle, cx, toast, toastError } from '../components/ui';
 import { setQuery, useLocation } from '../router';
 
@@ -48,6 +58,12 @@ const KIND: Record<ProviderKind, { subtitle: string; intro: ReactNode; key?: { l
     temperature: true,
     modelPlaceholder: 'grok-4.7',
   },
+  'opencode-go': {
+    subtitle: 'Abo-Login',
+    intro: 'Dein OpenCode-Go-Abo statt API-Key. Die Nutzung zählt auf dein monatliches Go-Kontingent.',
+    temperature: false,
+    modelPlaceholder: 'deepseek-v4.1-flash',
+  },
   custom: {
     subtitle: 'OpenAI-kompatibel',
     intro: 'Jeder OpenAI-kompatible Endpoint: Ollama, LM Studio, LiteLLM, vLLM, Groq …',
@@ -60,7 +76,7 @@ const KIND: Record<ProviderKind, { subtitle: string; intro: ReactNode; key?: { l
 
 const GROUPS: { label: string; filter: (p: AiProvider) => boolean }[] = [
   { label: 'Mit API-Key', filter: (p) => p.kind === 'openai' || p.kind === 'anthropic' || p.kind === 'openrouter' },
-  { label: 'Mit Abo', filter: (p) => p.kind === 'chatgpt' || p.kind === 'grok' },
+  { label: 'Mit Abo', filter: (p) => p.kind === 'chatgpt' || p.kind === 'grok' || p.kind === 'opencode-go' },
   { label: 'Eigene Anbieter', filter: (p) => p.kind === 'custom' },
 ];
 
@@ -342,6 +358,7 @@ function ProviderPage({ provider: p, onDirty, onDeleted }: { provider: AiProvide
       </Card>
       {p.kind === 'chatgpt' && <ChatGPTCard />}
       {p.kind === 'grok' && <GrokCard />}
+      {p.kind === 'opencode-go' && <OpenCodeGoCard />}
     </div>
   );
 }
@@ -487,6 +504,171 @@ function ChatGPTCard() {
   );
 }
 
+
+/**
+ * OpenCode Go via the Console device-code sign-in (the same flow OpenCode itself uses). The admin confirms a
+ * code on OpenCode's page, the server stores the OAuth tokens and uses the Go gateway with the subscription.
+ */
+function OpenCodeGoCard() {
+  const q = useQuery({
+    queryKey: ['opencode-go'],
+    queryFn: () => api<OpenCodeGoStatus>('/opencode-go'),
+    refetchInterval: (query) => (query.state.data?.pending ? 3000 : false),
+  });
+  const s = q.data;
+  const [wasPending, setWasPending] = useState(false);
+  if (s?.pending && !wasPending) setWasPending(true);
+  if (s && !s.pending && wasPending) {
+    setWasPending(false);
+    if (s.connected) {
+      toast('OpenCode Go verbunden');
+      void queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['opencode-go-usage'] });
+    }
+  }
+
+  const start = useMutation({
+    mutationFn: () => api<OpenCodeGoStatus>('/opencode-go/login', { body: {} }),
+    onSuccess: (r) => {
+      queryClient.setQueryData(['opencode-go'], r);
+      if (r.pending) window.open(r.pending.url, '_blank', 'noopener');
+    },
+    onError: toastError,
+  });
+  const cancel = useMutation({
+    mutationFn: () => api<OpenCodeGoStatus>('/opencode-go/cancel', { body: {} }),
+    onSuccess: (r) => queryClient.setQueryData(['opencode-go'], r),
+    onError: toastError,
+  });
+  const logout = useMutation({
+    mutationFn: () => api<{ revoked: boolean; status: OpenCodeGoStatus }>('/opencode-go/logout', { body: {} }),
+    onSuccess: (r) => {
+      queryClient.setQueryData(['opencode-go'], r.status);
+      queryClient.removeQueries({ queryKey: ['opencode-go-usage'] });
+      void queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
+      toast('OpenCode Go lokal getrennt – die Sitzung kannst du im OpenCode Console entfernen.', 'info');
+    },
+    onError: toastError,
+  });
+  const usage = useQuery({
+    queryKey: ['opencode-go-usage'],
+    queryFn: () => api<{ usage: OpenCodeGoUsage }>('/opencode-go/usage'),
+    enabled: !!s?.connected,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const meters = [
+    ['5 Stunden', usage.data?.usage.rolling],
+    ['Woche', usage.data?.usage.weekly],
+    ['Monat', usage.data?.usage.monthly],
+  ] as const;
+
+  return (
+    <Card title="OpenCode-Go-Kontingent nutzen" actions={s?.connected && <Badge tone="ok">verbunden</Badge>}>
+      {q.isPending ? (
+        <Loading />
+      ) : q.isError ? (
+        <ErrorBox error={q.error} />
+      ) : (
+        <div className="space-y-4 text-[13px]">
+          {s!.connected ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="size-4 text-ok" />
+                Verbunden{s!.email ? <> als <strong>{s!.email}</strong></> : null}
+                {s!.orgName ? <span className="text-fg-3">· {s!.orgName}</span> : null}
+              </span>
+              <a className="inline-flex items-center gap-1 text-accent-text hover:underline" href="https://opencode.ai/console/go" target="_blank" rel="noreferrer">
+                Go-Abo verwalten <ExternalLink className="size-3" />
+              </a>
+              <span className="flex-1" />
+              <Button size="sm" variant="ghost" loading={start.isPending} disabled={!!s!.pending} onClick={() => start.mutate()}>
+                Neu anmelden
+              </Button>
+              <Button size="sm" variant="ghost" icon={<LogOut className="size-3.5" />} loading={logout.isPending} onClick={() => logout.mutate()}>
+                Trennen
+              </Button>
+            </div>
+          ) : (
+            <p className="text-fg-2">
+              Beantworte Nachrichten mit den Modellen deines OpenCode-Go-Abos statt mit einem API-Key. Die Nutzung zählt auf dein monatliches Go-Kontingent (5-Stunden-, Wochen- und Monatslimit). Ein Go-Abo schließt du im{' '}
+              <a className="text-accent-text hover:underline" href="https://opencode.ai/console/go" target="_blank" rel="noreferrer">
+                OpenCode Console
+              </a>{' '}
+              ab.
+            </p>
+          )}
+          {s!.error && !s!.pending && (
+            <p className="inline-flex items-center gap-1.5 text-danger">
+              <XCircle className="size-3.5 shrink-0" /> {s!.error}
+            </p>
+          )}
+          {!s!.connected && !s!.pending && (
+            <Button variant="primary" loading={start.isPending} onClick={() => start.mutate()}>
+              Mit OpenCode anmelden
+            </Button>
+          )}
+          {s!.pending && (
+            <div className="space-y-3 rounded-lg bg-surface-2 p-3">
+              <ol className="list-decimal space-y-1 pl-5 text-fg-2">
+                <li>
+                  Im neuen Tab bei OpenCode anmelden und die Organisation mit dem Go-Abo wählen.{' '}
+                  <a className="text-accent-text hover:underline" href={s!.pending.url} target="_blank" rel="noreferrer">
+                    Tab nicht aufgegangen?
+                  </a>
+                </li>
+                <li>Prüfen, dass dort dieser Code steht, und bestätigen:</li>
+              </ol>
+              <div className="flex items-center gap-2">
+                <code className="rounded-lg bg-surface px-3 py-1.5 font-mono text-lg tracking-widest ring-1 ring-line">{s!.pending.userCode}</code>
+                <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => void navigator.clipboard?.writeText(s!.pending!.userCode).then(() => toast('Code kopiert', 'info'))}>
+                  Kopieren
+                </Button>
+              </div>
+              <p className="text-fg-3">
+                Danach verbindet sich der Bot von selbst – diese Seite muss nur offen bleiben, um es anzuzeigen. Der Code gilt bis{' '}
+                {new Date(s!.pending.expiresAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr.
+              </p>
+              <Button variant="ghost" loading={cancel.isPending} onClick={() => cancel.mutate()}>
+                Abbrechen
+              </Button>
+            </div>
+          )}
+          {s!.connected && (
+            <div className="rounded-lg border border-line bg-surface-2 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="font-medium text-fg">Kontingent</span>
+                <Button size="sm" variant="ghost" loading={usage.isFetching} onClick={() => void usage.refetch()}>
+                  Aktualisieren
+                </Button>
+              </div>
+              {usage.isError ? (
+                <p className="text-fg-3">Kontingent gerade nicht abrufbar: {usage.error instanceof Error ? usage.error.message : String(usage.error)}</p>
+              ) : usage.isPending ? (
+                <Loading label="Kontingent wird geladen …" />
+              ) : (
+                <div className="space-y-2">
+                  {meters.map(([label, meter]) =>
+                    meter ? (
+                      <div key={label} className="flex items-center gap-3">
+                        <span className="w-20 shrink-0 text-fg-3">{label}</span>
+                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-3">
+                          <div className={cx('h-full rounded-full', meter.status === 'rate-limited' ? 'bg-danger' : 'bg-ok')} style={{ width: `${Math.min(100, Math.max(0, meter.percent ?? 0))}%` }} />
+                        </div>
+                        <span className="w-10 text-right tabular-nums text-fg-2">{Math.round(meter.percent ?? 0)} %</span>
+                      </div>
+                    ) : null,
+                  )}
+                  {!meters.some(([, m]) => !!m) && <p className="text-fg-3">Noch keine Verbrauchsdaten.</p>}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 /**
  * Grok plan via xAI's device-code sign-in: we show a code, the admin confirms it on xAI's page (any device),

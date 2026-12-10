@@ -44,7 +44,7 @@ const schema = z.object({
   ONBOARD_SILO: bool(false),
   ONBOARD_GUIDE: optStr,
 
-  LLM_PROVIDER: z.enum(['openrouter', 'openai', 'anthropic', 'chatgpt', 'grok', 'custom']).default('openrouter'),
+  LLM_PROVIDER: z.enum(['openrouter', 'openai', 'anthropic', 'chatgpt', 'grok', 'opencode-go', 'custom']).default('openrouter'),
   LLM_BASE_URL: url,
   LLM_API_KEY: optStr,
   LLM_MODEL: optStr,
@@ -61,6 +61,7 @@ const schema = z.object({
   VOICE_MAX_SECONDS: int(120),
   CHATGPT_AUTH_FILE: optStr,
   GROK_AUTH_FILE: optStr,
+  OPENCODE_GO_AUTH_FILE: optStr,
 
   JELLYFIN_URL: url,
   JELLYFIN_API_KEY: optStr,
@@ -135,6 +136,7 @@ const defaultBaseUrl: Record<Env['LLM_PROVIDER'], string | undefined> = {
   anthropic: undefined, // the SDK's default (https://api.anthropic.com)
   chatgpt: 'https://api.openai.com/v1',
   grok: 'https://api.x.ai/v1',
+  'opencode-go': 'https://opencode.ai/inference/go/openai/v1',
   custom: undefined,
 };
 
@@ -145,6 +147,7 @@ export const DEFAULT_MODEL: Record<Env['LLM_PROVIDER'], string> = {
   anthropic: 'claude-opus-5-5',
   chatgpt: '', // first model of the signed-in account
   grok: 'grok-4.7',
+  'opencode-go': 'deepseek-v4.1-flash',
   custom: 'openai/gpt-4.1-mini',
 };
 
@@ -166,6 +169,7 @@ function derive(env: Env) {
       vision: env.LLM_VISION,
       chatgptAuthFile: env.CHATGPT_AUTH_FILE ?? path.join(dataDir, 'chatgpt-auth.json'),
       grokAuthFile: env.GROK_AUTH_FILE ?? path.join(dataDir, 'grok-auth.json'),
+      opencodeGoAuthFile: env.OPENCODE_GO_AUTH_FILE ?? path.join(dataDir, 'opencode-go-auth.json'),
     },
   };
 }

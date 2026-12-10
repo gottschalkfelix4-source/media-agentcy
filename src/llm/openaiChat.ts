@@ -16,6 +16,8 @@ export class OpenAIChatProvider implements LLMProvider {
       model: string;
       temperature?: number;
       extraHeaders?: Record<string, string>;
+      /** Per-request headers, e.g. a session id that changes with the conversation. */
+      requestHeaders?: (req: CompletionRequest) => Record<string, string>;
       timeoutMs?: number;
     },
   ) {}
@@ -45,6 +47,7 @@ export class OpenAIChatProvider implements LLMProvider {
             'content-type': 'application/json',
             ...(key ? { authorization: `Bearer ${key}` } : {}),
             ...this.opts.extraHeaders,
+            ...this.opts.requestHeaders?.(req),
           },
           body: JSON.stringify(body),
         },

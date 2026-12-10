@@ -347,6 +347,17 @@ test('Grok sign-in endpoints: status, cancel, logout without an account', async 
   assert.equal(out.json.revoked, true);
 });
 
+test('OpenCode-Go sign-in endpoints: status, cancel, logout without an account', async () => {
+  const status = await req('GET', '/opencode-go');
+  assert.equal(status.status, 200);
+  assert.equal(status.json.connected, false);
+  assert.match(status.json.authFile, /opencode-go-auth\.json$/);
+  assert.equal((await req('POST', '/opencode-go/cancel', {})).json.pending, undefined);
+  const out = await req('POST', '/opencode-go/logout', {});
+  assert.equal(out.json.revoked, false);
+  assert.equal(out.json.status.connected, false);
+});
+
 test('logout ends the session', async () => {
   await req('POST', '/auth/logout', {});
   assert.equal((await req('GET', '/overview')).status, 401);

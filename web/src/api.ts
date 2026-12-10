@@ -288,7 +288,29 @@ export interface GrokStatus {
   authFile: string;
 }
 
-export type ProviderKind = 'openai' | 'anthropic' | 'openrouter' | 'chatgpt' | 'grok' | 'custom';
+export interface OpenCodeGoMeter {
+  status?: string;
+  percent?: number;
+  resetsAt?: string;
+}
+
+export interface OpenCodeGoUsage {
+  rolling?: OpenCodeGoMeter;
+  weekly?: OpenCodeGoMeter;
+  monthly?: OpenCodeGoMeter;
+}
+
+export interface OpenCodeGoStatus {
+  connected: boolean;
+  email?: string;
+  orgName?: string;
+  expiresAt?: string;
+  pending?: { userCode: string; url: string; expiresAt: string };
+  error?: string;
+  authFile: string;
+}
+
+export type ProviderKind = 'openai' | 'anthropic' | 'openrouter' | 'chatgpt' | 'grok' | 'opencode-go' | 'custom';
 
 export interface AiProvider {
   id: string;

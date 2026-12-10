@@ -37,6 +37,8 @@ export interface CompletionRequest {
   tools?: ToolSpec[];
   model?: string;
   temperature?: number;
+  /** Stable per conversation, used by gateways such as OpenCode Go for routing and prompt caching. */
+  sessionId?: string;
   /** 'none' = the model must answer without calling a tool (tools stay defined, history may contain tool calls). */
   toolChoice?: 'auto' | 'none';
 }

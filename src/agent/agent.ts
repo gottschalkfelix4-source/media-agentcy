@@ -48,7 +48,7 @@ export class Agent {
   /** LLM call with usage tracking. Reads ctx.llm at call time so provider changes apply immediately. */
   private async complete(userId: number, kind: UsageKind, req: CompletionRequest) {
     const started = Date.now();
-    const res = await this.ctx.llm.complete(req);
+    const res = await this.ctx.llm.complete({ ...req, sessionId: req.sessionId ?? `media-agentcy-user-${userId}` });
     this.ctx.repo.addUsage({ userId, kind, model: req.model, input: res.usage?.input, output: res.usage?.output, durationMs: Date.now() - started });
     return res;
   }

@@ -39,7 +39,7 @@
 | 🧠 **Gedächtnis pro Nutzer** | Fakten (Geräte, Vorlieben …), laufende Zusammenfassung früherer Gespräche, Ticket- und Anfrageverlauf |
 | 👥 **Nutzer-Import** | Konten aus Jellyfin, Plex, Silo und Jellyseerr auf einen Blick, zusammengeführt pro Person. WhatsApp-Nummer eintragen, importieren, fertig verknüpft |
 | 🖥️ **Web-Oberfläche** | Nutzer freischalten, Chats mitlesen und übernehmen, Tickets, Token-Verbrauch, alle Einstellungen live, am Handy und am Desktop |
-| 🔌 **KI frei wählbar** | OpenRouter, OpenAI, Anthropic Claude, dein ChatGPT- oder Grok-Abo oder jeder OpenAI-kompatible Endpoint (Ollama, LM Studio, LiteLLM …) |
+| 🔌 **KI frei wählbar** | OpenRouter, OpenAI, Anthropic Claude, dein ChatGPT-, Grok- oder OpenCode-Go-Abo oder jeder OpenAI-kompatible Endpoint (Ollama, LM Studio, LiteLLM …) |
 
 ## Screenshots
 
@@ -205,6 +205,7 @@ Damit Hermes etwas reparieren kann, braucht er Zugriff auf den Server (z. B. SSH
 | Anthropic | API-Key von [platform.claude.com](https://platform.claude.com/) (ein Claude-Pro/Max-Abo lässt sich laut Anthropic nicht in fremden Apps nutzen). Standardmodell `claude-opus-5-5`, Prompt-Caching automatisch. |
 | ChatGPT-Abo | Kein Key: Einstellungen → KI-Anbieter → **Continue with ChatGPT**. OpenAI erlaubt als Rücksprung nur `127.0.0.1` – nach der Zustimmung lädt die Seite deshalb nicht. Die Adresse aus der Adressleiste kopieren und in der Oberfläche einfügen. Verbrauch und Limits: [ChatGPT → Einstellungen → Nutzung](https://chatgpt.com/settings/usage). |
 | Grok-Abo | Kein Key: Einstellungen → KI-Anbieter → Grok-Abo → **Mit Grok anmelden**. Die Oberfläche zeigt einen Code, den du auf der xAI-Seite bestätigst (geht von jedem Gerät, kein Kopieren von Adressen). Der Bot verbindet sich danach von selbst. Welche Abos die API nutzen dürfen, entscheidet xAI (SuperGrok, X Premium+); bei „HTTP 403“ einen eigenen Anbieter mit xAI-API-Key (`https://api.x.ai/v1`) anlegen. |
+| OpenCode Go | Kein Key: Einstellungen → KI-Anbieter → OpenCode Go → **Mit OpenCode anmelden**. Die Oberfläche zeigt einen Code, den du im [OpenCode Console](https://opencode.ai/console/go) bestätigst und dabei die Organisation mit dem Go-Abo wählst. Der Bot nutzt danach das Go-Kontingent; unter **Kontingent** siehst du 5-Stunden-, Wochen- und Monatsverbrauch. |
 
 Unter Einstellungen → KI-Anbieter hat jeder Anbieter seine eigene Seite mit eigenem Key, eigener URL und eigenen Modellen. Mit **+ Anbieter hinzufügen** legst du beliebig viele eigene Endpoints an; **Diesen Anbieter verwenden** schaltet den Bot sofort um.
 
@@ -310,7 +311,8 @@ Der **Admin-Agent** (deine Nummer) kann zusätzlich Nutzer freischalten, sperren
 - Baileys ist eine **inoffizielle** WhatsApp-Bibliothek. Der Bot verschickt nur Antworten und Benachrichtigungen, mit Abstand zwischen den Nachrichten. Für Massen-Broadcasts ist er nicht gedacht.
 - Das **ChatGPT-Abo** läuft über OpenAIs „Sign in with ChatGPT“ für Open-Source-Apps. Das ist bei OpenAI noch eine Vorschau; Einschränkungen siehe [Preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
 - Das **Grok-Abo** nutzt xAIs Anmeldung per Code (OAuth Device Flow) mit dem gemeinsamen Client, den xAI für Fremd-Apps wie Hermes Agent, OpenClaw und OpenCode bereitstellt – auf der Bestätigungsseite kann deshalb „Grok CLI“ stehen. Eine eigene Registrierung für Apps bietet xAI nicht an.
-- Gegen echte Server noch nicht getestet: Ombi (deren API ist uneinheitlich), Plex-Details, ChatGPT- und Grok-Anbieter. Die automatischen Tests decken Jellyseerr, Radarr, Jellyfin und Silo mit einem Fake-Server ab. Silo ist noch vor Version 1.0, seine API kann sich ändern. Bei Silo zählen alle Profile eines Kontos zusammen.
+- **OpenCode Go** nutzt den öffentlichen Console-Device-Flow (`client_id: opencode-cli`), denselben Weg wie OpenCode und OpenClaw. Die Zugangstoken liegen nur in `<DATA_DIR>/opencode-go-auth.json`; ein Abmelden im Bot löscht sie lokal, die Sitzung im OpenCode Console kann separat entfernt werden. Go ist für Coding-Agenten gedacht – für einen Chat-Support-Bot gelten die normalen Go-Nutzungsbedingungen von OpenCode.
+- Gegen echte Server noch nicht vollständig getestet: Ombi (deren API ist uneinheitlich), Plex-Details sowie die ChatGPT-, Grok- und OpenCode-Go-Anbieter. Die automatischen Tests decken Jellyseerr, Radarr, Jellyfin und Silo mit einem Fake-Server ab; der OpenCode-Device-Flow und die Go-Anfragen sind mit einem Fake-Server getestet, die echte Go-Inferenz braucht ein aktives Abo. Silo ist noch vor Version 1.0, seine API kann sich ändern. Bei Silo zählen alle Profile eines Kontos zusammen.
 
 ## Entwicklung
 
@@ -367,7 +369,7 @@ src/
   agent/        Agent-Schleife, Prompts, Nutzer- & Admin-Tools
   db/           SQLite-Schema + Repository
   integrations/ Jellyfin, Plex, Silo, Jellyseerr/Overseerr, Ombi, Sonarr, Radarr
-  llm/          OpenAI-kompatibel (OpenRouter/OpenAI/custom), Anthropic (Messages API), ChatGPT-Abo (Sign in with ChatGPT), Grok-Abo (xAI Device Flow)
+  llm/          OpenAI-kompatibel (OpenRouter/OpenAI/custom), Anthropic (Messages API), ChatGPT-Abo (Sign in with ChatGPT), Grok-Abo (xAI Device Flow), OpenCode Go (Console Device Flow)
   messaging/    Router: Onboarding, Zugriff, Debounce, Warteschlangen
   notifier/     Poller: fertige Anfragen, Auto-Fix-Follow-up
   whatsapp/     Baileys-Client (QR-Login, LID→Telefonnummer, Bilder)

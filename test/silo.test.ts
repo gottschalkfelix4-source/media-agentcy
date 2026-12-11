@@ -9,6 +9,7 @@ import { after, before, test } from 'node:test';
 import { SiloClient, sid } from '../src/integrations/silo.js';
 import { mergeAccounts, missingLinks } from '../src/server/userImport.js';
 import type { User } from '../src/db/repo.js';
+import { password } from '../src/agent/onboarding.js';
 
 const KEY = 'sa_test';
 const calls: { method: string; path: string; profile?: string; body?: unknown }[] = [];
@@ -234,4 +235,16 @@ test('createUser: regular account with a default profile and a temporary passwor
     default_profile_name: 'tina.berg',
     require_password_change: true,
   });
+});
+
+test('generated passwords meet Silo policy: lower, upper, digit and special character', () => {
+  for (let i = 0; i < 500; i++) {
+    const pw = password();
+    assert.equal(pw.length, 12);
+    assert.match(pw, /[a-z]/);
+    assert.match(pw, /[A-Z]/);
+    assert.match(pw, /[0-9]/);
+    assert.match(pw, /[^a-zA-Z0-9]/);
+    assert.doesNotMatch(pw, /[*_~`]/);
+  }
 });

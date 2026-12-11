@@ -8,10 +8,19 @@ import type { AppContext } from './context.js';
  * stored chat history only keeps a redacted copy.
  */
 
-const PASSWORD_CHARS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+// No look-alikes (l/I/1, O/0) and no * _ ~ ` – WhatsApp would read those as formatting.
+const PASSWORD_GROUPS = ['abcdefghjkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '!#$%+-=?@'];
+const PASSWORD_CHARS = PASSWORD_GROUPS.join('');
 
-function password() {
-  return Array.from({ length: 12 }, () => PASSWORD_CHARS[randomInt(PASSWORD_CHARS.length)]).join('');
+/** 12 random characters with at least one of each group, so strict policies (Silo wants a special character) accept it. */
+export function password() {
+  const chars = PASSWORD_GROUPS.map((group) => group[randomInt(group.length)]);
+  while (chars.length < 12) chars.push(PASSWORD_CHARS[randomInt(PASSWORD_CHARS.length)]);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
 }
 
 /** "Jörg Müller" → "joerg.mueller" */

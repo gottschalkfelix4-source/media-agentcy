@@ -21,7 +21,7 @@ export interface IncomingMessage {
   audio?: { seconds?: number; mime?: string; download: () => Promise<Uint8Array> };
 }
 
-const VOICE_FALLBACK = '[Der Nutzer hat eine Sprachnachricht geschickt. Du kannst sie nicht anhören – bitte ihn freundlich, es kurz zu schreiben.]';
+const VOICE_FALLBACK = 'Ich konnte deine Sprachnachricht gerade nicht in Text umwandeln. Bitte schreib mir kurz oder versuch es später noch einmal.';
 
 interface Pending {
   texts: string[];
@@ -113,27 +113,63 @@ export class Router {
       void notifyAdmins(this.ctx, `🆕 Neuer Nutzer (automatisch freigeschaltet): ${userLabel(user)}`);
     }
 
-    if (msg.audio) msg = { ...msg, text: neutralizeEventPrefix(await this.voiceText(user, msg.audio)) };
+    if (msg.audio) {
+      const result = await this.voiceText(user, msg.audio);
+      const current = repo.getUser(user.id);
+      if (!current || current.status !== 'active' || current.bot_paused || current.wa_id !== user.wa_id) return;
+      if ('reply' in result) {
+        repo.addMessage(user.id, 'user', '[Sprachnachricht]');
+        if (this.ctx.notify.fixed) await this.ctx.notify.fixed(user.id, result.reply);
+        else await this.send(current, result.reply);
+        return;
+      }
+      msg = { ...msg, text: neutralizeEventPrefix(result.text) };
+    }
 
     if (await this.handleCommand(user, msg.text)) return;
     this.buffer(user.id, msg.text, msg.images);
   }
 
-  private async voiceText(user: User, audio: NonNullable<IncomingMessage['audio']>) {
+  private async voiceText(user: User, audio: NonNullable<IncomingMessage['audio']>): Promise<{text:string} | {reply:string}> {
     const { config, logger, repo } = this.ctx;
     const stt = sttConfig(config);
-    if (!stt) return VOICE_FALLBACK;
+    if (!stt) return { reply: 'Ich kann hier keine Sprachnachrichten anhören. Bitte schreib mir kurz.' };
     if (audio.seconds && config.VOICE_MAX_SECONDS > 0 && audio.seconds > config.VOICE_MAX_SECONDS) {
-      return `[Der Nutzer hat eine ${audio.seconds} Sekunden lange Sprachnachricht geschickt – zu lang (max. ${config.VOICE_MAX_SECONDS} Sekunden). Bitte ihn freundlich, es kürzer zu sagen oder zu schreiben.]`;
+      return { reply: 'Deine Sprachnachricht ist zu lang. Bitte schick mir höchstens ' + config.VOICE_MAX_SECONDS + ' Sekunden oder schreib mir.' };
     }
+
+    const started = Date.now();
+    const progress = setTimeout(() => {
+      const current = repo.getUser(user.id);
+      if (current?.status === 'active' && !current.bot_paused && current.wa_id === user.wa_id) {
+        void this.send(current, 'Deine Sprachnachricht ist angekommen. Die Umwandlung dauert gerade etwas länger.')
+          .catch(() => logger.warn({ user: user.id }, 'Sprach-Zwischenstand nicht gesendet'));
+      }
+    }, 10000);
+    let stage = 'download';
+    let timer: NodeJS.Timeout | undefined;
     try {
-      const started = Date.now();
-      const text = await transcribe(stt, await audio.download(), audio.mime);
+      const data = await Promise.race([
+        audio.download(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new DOMException('Audio download timeout', 'TimeoutError')), 30000);
+        }),
+      ]);
+      clearTimeout(timer);
+      stage = 'transcription';
+      const text = await transcribe(stt, data, audio.mime);
+      if (!text) return { reply: 'Ich habe keine Sprache erkannt. Bitte sprich die Nachricht noch einmal ein oder schreib mir.' };
       repo.logAction(user.id, null, 'voice_transcribed', { seconds: audio.seconds, chars: text.length, ms: Date.now() - started });
-      return text ? `[Sprachnachricht] ${text}` : '[Sprachnachricht ohne verständlichen Inhalt – frag kurz nach, was er meint.]';
+      return { text: '[Sprachnachricht] ' + text };
     } catch (err) {
-      logger.warn({ err, user: user.id }, 'Sprachnachricht konnte nicht umgewandelt werden');
-      return VOICE_FALLBACK;
+      const timeout = err instanceof Error && err.name === 'TimeoutError';
+      const details = { stage, timeout, ms: Date.now() - started };
+      logger.warn({ ...details, user: user.id }, 'Sprachnachricht konnte nicht umgewandelt werden');
+      repo.logAction(user.id, null, 'voice_failed', details);
+      return { reply: timeout ? 'Die Verarbeitung deiner Sprachnachricht hat zu lange gedauert. Bitte versuch es später noch einmal.' : VOICE_FALLBACK };
+    } finally {
+      clearTimeout(timer);
+      clearTimeout(progress);
     }
   }
 

@@ -230,13 +230,25 @@ test('voice messages are transcribed after the access checks, too long ones are 
   assert.match(sttRequests[0].body, /whisper-large-v3-turbo/);
   assert.match(sttRequests[0].body, /filename="sprachnachricht\.ogg"/);
 
-  script.push((msgs) => {
-    seen = (msgs.at(-1) as { content: string }).content;
-    return { content: 'Magst du es kürzer sagen?', toolCalls: [] };
-  });
+  const before = llmCalls;
   await write(u.wa_id, '[Sprachnachricht]', { audio: audio(600) });
-  assert.match(seen, /zu lang/);
+  assert.match(sent.at(-1)!.text, /zu lang/);
+  await write(u.wa_id, '[Sprachnachricht]', { audio: {
+    ...audio(5), download: async () => { throw new DOMException('timeout', 'TimeoutError'); },
+  } });
+  assert.match(sent.at(-1)!.text, /zu lange gedauert/);
+  assert.equal(llmCalls, before);
   assert.equal(sttRequests.length, 1, 'not sent to the STT service');
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => { throw new DOMException('timeout', 'TimeoutError'); };
+    await write(u.wa_id, '[Sprachnachricht]', { audio: audio(5) });
+    assert.match(sent.at(-1)!.text, /zu lange gedauert/);
+    assert.equal(llmCalls, before);
+    const failure = app.repo.listActions({userId:u.id}).find(a => a.action === 'voice_failed');
+    assert.equal(JSON.parse(failure!.details!).stage, 'transcription');
+  } finally { globalThis.fetch = originalFetch; }
 
   // unknown numbers never reach the STT service
   config.UNKNOWN_USER_POLICY = 'ignore';

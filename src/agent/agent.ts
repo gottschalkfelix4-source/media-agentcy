@@ -34,6 +34,20 @@ export class Agent {
     return reply;
   }
 
+  /** A retryable notification is text-only. Never replay a tool with side effects. */
+  async renderNotice(user: User, event: string) {
+    const { config } = this.ctx;
+    const result = await this.complete(user.id, 'event', {
+      model: user.role === 'admin' ? config.llm.adminModel : config.llm.model,
+      messages: [
+        { role:'system', content:'Du bist ' + config.BOT_NAME + '. Formuliere aus den Ereignissen eine kurze freundliche WhatsApp-Nachricht auf Deutsch. Keine Aktionen, keine internen IDs außer Ticketnummern. Keine Details erfinden.' },
+        { role:'user', content:EVENT_PREFIX + ' ' + event },
+      ],
+    });
+    if (!result.content?.trim()) throw Error('Leere Benachrichtigung');
+    return result.content.trim();
+  }
+
   /** Handles a system event (e.g. "your request is available") and returns the message for the user. */
   async handleEvent(user: User, eventText: string): Promise<string> {
     const content = `${EVENT_PREFIX} ${eventText}`;

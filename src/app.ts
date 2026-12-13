@@ -1,3 +1,5 @@
+import { withFallback } from './llm/fallback.js';
+import { LlmProviders } from './settings/providers.js';
 import { Agent } from './agent/agent.js';
 import type { AppContext, Messenger } from './agent/context.js';
 import { config } from './config.js';
@@ -25,17 +27,30 @@ export function createApp(messenger: Messenger, opts: AppOptions = {}) {
   if (settingsError) logger.error({ error: settingsError }, 'Gespeicherte Einstellungen ungültig – nutze nur .env-Werte');
   logger.level = config.LOG_LEVEL;
 
+  const buildProvider = () => withFallback(createProvider(config), () => {
+    const id = repo.getKv('fallback_provider');
+    if (!id) return;
+    const profiles = new LlmProviders(repo, settings, () => true);
+    if (profiles.list().active === id) return;
+    const patch = profiles.patchFor(id);
+    if (!patch) return;
+    const alt = settings.preview(patch);
+    if (!alt.ok) return;
+    repo.logAction(null, null, 'llm_fallback', { provider: profiles.get(id)?.name });
+    return createProvider(alt.config);
+  });
+
   let router: Router | undefined;
   const base = {
     config,
     repo,
     services: createServices(config),
-    llm: createProvider(config),
+    llm: buildProvider(),
     messenger,
     logger,
     dispatchEvent: (userId: number, text: string) => router?.dispatchEvent(userId, text),
   };
-  const notifier = new NotificationCenter(base);
+  const notifier = new NotificationCenter(base, (...args) => router!.deliverNotice(...args));
   const ctx: AppContext = { ...base, notify: notifier };
   const agent = new Agent(ctx);
   router = new Router(ctx, agent);
@@ -45,8 +60,7 @@ export function createApp(messenger: Messenger, opts: AppOptions = {}) {
   function applySettings(changed: string[]) {
     const keys = new Set(changed);
     if (changed.some((k) => SERVICE_KEYS.has(k))) ctx.services = createServices(config);
-    if (changed.some((k) => LLM_KEYS.has(k))) ctx.llm = createProvider(config);
-    if (keys.has('NOTIFY_POLL_MINUTES')) poller.restart();
+    if (changed.some((k) => LLM_KEYS.has(k))) ctx.llm = buildProvider();
     if (keys.has('LOG_LEVEL')) logger.level = config.LOG_LEVEL;
     if (changed.length) logger.info({ changed }, 'Einstellungen übernommen');
   }

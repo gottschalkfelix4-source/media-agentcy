@@ -1,3 +1,8 @@
+import { syncAccounts } from '../server/userImport.js';
+import { dailyBackup } from '../db/backups.js';
+import { checkFollows } from '../agent/discovery.js';
+import { auditLibrary } from './audit.js';
+import { handToHermes, hermesAuto, checkStaleHandoffs } from '../agent/hermes.js';
 import { notifyAdmins, userLabel, type AppContext } from '../agent/context.js';
 import type { BotRequest, Watch } from '../db/repo.js';
 import { normalizeTitle } from '../integrations/http.js';
@@ -8,9 +13,10 @@ import { checkDisruptions } from './outage.js';
 import { checkStuckRequests } from './stuck.js';
 import { checkCleanupOffers } from './cleanup.js';
 import { availabilityKey, ticketFinalKey } from './notifications.js';
-import { checkStaleHandoffs } from '../agent/hermes.js';
 import { resolveRequestTickets } from '../agent/tickets.js';
 import type { OmbiTvRequest } from '../integrations/ombi.js';
+
+type Job = [name: string, minutes: number, group: string, run: () => Promise<unknown>];
 
 const WATCH_TIMEOUT_HOURS = 72;
 const AVAILABLE = 5;
@@ -23,67 +29,86 @@ const PARTIAL = 4;
  */
 export class Poller {
   private timer?: NodeJS.Timeout;
-  private running = false;
+  private initial?: NodeJS.Timeout;
+  private active = new Set<string>();
+  private lanes = new Set<string>();
+  private history = new Map<string, { at: string; ok: boolean; duration: number }[]>();
 
   constructor(private readonly ctx: AppContext) {}
 
+  private jobs(): Job[] {
+    const interval = Math.max(1, this.ctx.config.NOTIFY_POLL_MINUTES);
+    return [
+      ['health', 1, 'health', () => checkDisruptions(this.ctx)],
+      ...(this.ctx.config.ACCOUNT_SYNC ? [['accounts', 360, 'requests', () => syncAccounts(this.ctx, true)] as Job] : []),
+      ['request-sync', interval, 'requests', () => this.syncRequests()],
+      ['bot-requests', interval, 'requests', () => this.checkBotRequests()],
+      ['seerr', interval, 'requests', () => this.checkSeerr()],
+      ['ombi', interval, 'requests', () => this.checkOmbi()],
+      ['watches', 2, 'repair', () => this.checkWatches()],
+      ['hermes', 5, 'repair', () => checkStaleHandoffs(this.ctx)],
+      ['stuck-requests', 360, 'requests', () => this.stuckRequests()],
+      ['cleanup', 60, 'library', () => checkCleanupOffers(this.ctx, (u, e, t) => this.notify(u, 'cleanup:' + e, e, t, { dedupe: 'once' }))],
+      ['digest', 15, 'library', () => maybeSendDigest(this.ctx)],
+      ['follows', 60, 'library', () => checkFollows(this.ctx)],
+      ['audit', 360, 'library', () => auditLibrary(this.ctx)],
+      ['backup', 60, 'maintenance', () => dailyBackup(this.ctx.repo.db, this.ctx.config.dbFile)],
+    ];
+  }
+
+  status() {
+    return this.jobs().map(([name, minutes]) => ({ name, minutes, running: this.active.has(name), history: this.history.get(name) ?? [] }));
+  }
+
   start() {
-    const ms = Math.max(1, this.ctx.config.NOTIFY_POLL_MINUTES) * 60_000;
-    setTimeout(() => void this.runOnce(), 15_000);
-    this.timer = setInterval(() => void this.runOnce(), ms);
+    const tick = () => void this.runOnce(undefined, true).catch(err => this.ctx.logger.error({ err }, 'Hintergrundaufgaben'));
+    this.initial = setTimeout(() => {
+      tick();
+      this.timer = setInterval(tick, 30000);
+    }, 15000);
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    clearTimeout(this.initial);
+    clearInterval(this.timer);
   }
 
-  /** Applies a changed interval. */
-  restart() {
-    this.stop();
-    this.timer = setInterval(() => void this.runOnce(), Math.max(1, this.ctx.config.NOTIFY_POLL_MINUTES) * 60_000);
-  }
-
-  get busy() {
-    return this.running;
-  }
-
+  get busy() { return this.lanes.size > 0; }
   lastRun?: { at: string; ok: boolean };
 
-  async runOnce() {
-    if (this.running) return;
-    this.running = true;
-    try {
-      const results = [
-        await this.step('health', () => checkDisruptions(this.ctx)),
-        await this.step('request-sync', () => this.syncRequests()),
-        await this.step('bot-requests', () => this.checkBotRequests()),
-        await this.step('seerr', () => this.checkSeerr()),
-        await this.step('ombi', () => this.checkOmbi()),
-        await this.step('watches', () => this.checkWatches()),
-        await this.step('stuck-requests', () => this.stuckRequests()),
-        await this.step('cleanup', async () =>
-          void (await checkCleanupOffers(this.ctx, (u, e, t) => this.notify(u, `cleanup:${e}`, e, t, { dedupe: 'once' }))),
-        ),
-        await this.step('digest', () => maybeSendDigest(this.ctx)),
-        await this.step('hermes', () => checkStaleHandoffs(this.ctx)),
-      ];
-      this.lastRun = { at: new Date().toISOString(), ok: results.every(Boolean) };
-    } finally {
-      // Hand everything collected during this run to the notifier (one message per user).
-      // Not awaited: fixed texts are sent one by one and must not block the next poll run.
-      void this.ctx.notify.flush().catch((err: unknown) => this.ctx.logger.warn({ err }, 'Benachrichtigungen konnten nicht zugestellt werden'));
-      this.running = false;
-    }
-  }
-
-  private async step(name: string, fn: () => Promise<void>) {
-    try {
-      await fn();
-      return true;
-    } catch (err) {
-      this.ctx.logger.warn({ err, step: name }, 'Poller-Schritt fehlgeschlagen');
-      return false;
-    }
+  async runOnce(only?: string, scheduled = false) {
+    const jobs = this.jobs().filter(([name, minutes, lane]) => {
+      if (this.lanes.has(lane)) return false;
+      if (only === 'availability') return lane === 'requests' && !['accounts','stuck-requests'].includes(name);
+      if (only && name !== only) return false;
+      const last = this.history.get(name)?.[0];
+      return !scheduled || !last || Date.now() - Date.parse(last.at) >= minutes * 60000 - 1000;
+    });
+    if (!jobs.length) return false;
+    // Keep sync before availability and serialize tasks sharing the same resources.
+    await Promise.all([...new Set(jobs.map(j => j[2]))].map(async lane => {
+      this.lanes.add(lane);
+      try {
+        for (const [name, , group, run] of jobs) {
+          if (group !== lane) continue;
+          this.active.add(name);
+          const start = Date.now();
+          let ok = true;
+          try { await run(); }
+          catch (err) {
+            ok = false;
+            this.ctx.logger.warn({ err, step: name }, 'Poller-Schritt fehlgeschlagen');
+          } finally {
+            this.active.delete(name);
+            const record = { at: new Date().toISOString(), ok, duration: Date.now() - start };
+            this.history.set(name, [record, ...(this.history.get(name) ?? [])].slice(0, 10));
+          }
+        }
+      } finally { this.lanes.delete(lane); }
+    }));
+    this.lastRun = { at: new Date().toISOString(), ok: this.status().every(job => job.history[0]?.ok !== false) };
+    void this.ctx.notify.flush().catch(err => this.ctx.logger.warn({ err }, 'Versand fehlgeschlagen'));
+    return jobs.every(([name]) => this.history.get(name)?.[0]?.ok);
   }
 
   private notify(userId: number, key: string, event: string, template: string, opts: { dedupe?: 'once' | number; markKeys?: string[] } = {}) {
@@ -151,13 +176,13 @@ export class Poller {
       if (status === AVAILABLE) {
         const tickets = resolveRequestTickets(this.ctx.repo, r.user_id, { tmdbId: r.tmdb_id, title: r.title });
         const { event, template } = this.availableEvent(r.title, r.media_type, false);
+        this.notify(r.user_id, availabilityKey(r.title, r.tmdb_id, r.media_type), event, template, { markKeys: tickets.map(ticketFinalKey) });
         this.ctx.repo.markBotRequestNotified(r.id);
         if (r.external_id) this.ctx.repo.markNotified(r.source, r.external_id, r.user_id);
-        this.notify(r.user_id, availabilityKey(r.title, r.tmdb_id, r.media_type), event, template, { markKeys: tickets.map(ticketFinalKey) });
       } else if (status === PARTIAL && r.media_type === 'tv' && !this.ctx.repo.wasNotified('partial', String(r.id), r.user_id)) {
         const { event, template } = this.availableEvent(r.title, r.media_type, true);
-        this.ctx.repo.markNotified('partial', String(r.id), r.user_id);
         this.notify(r.user_id, `partial:${r.id}`, event, template, { dedupe: 'once' });
+        this.ctx.repo.markNotified('partial', String(r.id), r.user_id);
       }
     }
   }
@@ -195,12 +220,12 @@ export class Poller {
       for (const u of users) {
         const key = String(req.id);
         if (repo.wasNotified('seerr', key, u.id)) continue;
-        repo.markNotified('seerr', key, u.id);
-        if (bootstrap || botRequestIds.has(key)) continue; // handled by checkBotRequests / old history
+        if (bootstrap || botRequestIds.has(key)) { repo.markNotified('seerr', key, u.id); continue; }
         const tickets = resolveRequestTickets(repo, u.id, { tmdbId: req.media.tmdbId });
         const title = await seerr.title(req.media.mediaType, req.media.tmdbId).catch(() => undefined);
         const { event, template } = this.availableEvent(title ?? 'deine Anfrage', req.media.mediaType, false);
         this.notify(u.id, availabilityKey(title, req.media.tmdbId, req.media.mediaType), event, template, { markKeys: tickets.map(ticketFinalKey) });
+        repo.markNotified('seerr', key, u.id);
       }
     }
     if (bootstrap) repo.setKv('seerr_bootstrapped', new Date().toISOString());
@@ -218,11 +243,11 @@ export class Poller {
       for (const u of repo.usersByOmbiName(m.requestedUser.userName)) {
         const key = `movie:${m.id}`;
         if (repo.wasNotified('ombi', key, u.id)) continue;
-        repo.markNotified('ombi', key, u.id);
-        if (bootstrap || repo.botRequestsForUser(u.id, 50).some((b) => b.tmdb_id === m.theMovieDbId)) continue;
+        if (bootstrap || repo.botRequestsForUser(u.id, 50).some((b) => b.tmdb_id === m.theMovieDbId)) { repo.markNotified('ombi', key, u.id); continue; }
         const tickets = resolveRequestTickets(repo, u.id, { tmdbId: m.theMovieDbId, title: m.title });
         const { event, template } = this.availableEvent(m.title, 'movie', false);
         this.notify(u.id, availabilityKey(m.title, m.theMovieDbId, 'movie'), event, template, { markKeys: tickets.map(ticketFinalKey) });
+        repo.markNotified('ombi', key, u.id);
       }
     }
     const tv = await ombi.tvRequests();
@@ -232,11 +257,11 @@ export class Poller {
         for (const u of repo.usersByOmbiName(c.requestedUser.userName)) {
           const key = `tv:${c.id}`;
           if (repo.wasNotified('ombi', key, u.id)) continue;
-          repo.markNotified('ombi', key, u.id);
-          if (bootstrap || repo.botRequestsForUser(u.id, 50).some((b) => normalizeTitle(b.title) === normalizeTitle(t.title))) continue;
+          if (bootstrap || repo.botRequestsForUser(u.id, 50).some((b) => normalizeTitle(b.title) === normalizeTitle(t.title))) { repo.markNotified('ombi', key, u.id); continue; }
           const tickets = resolveRequestTickets(repo, u.id, { title: t.title });
           const { event, template } = this.availableEvent(t.title, 'tv', false);
           this.notify(u.id, availabilityKey(t.title, t.externalProviderId, 'tv'), event, template, { markKeys: tickets.map(ticketFinalKey) });
+          repo.markNotified('ombi', key, u.id);
         }
       }
     }
@@ -262,7 +287,6 @@ export class Poller {
       }
 
       if (done) {
-        repo.closeWatch(w.id);
         if (w.ticket_id) {
           repo.updateTicket(w.ticket_id, { status: 'resolved', resolution: 'Neue Datei automatisch heruntergeladen' });
           repo.appendTicketAction(w.ticket_id, 'watch_done', 'Neue Datei ist da');
@@ -280,9 +304,16 @@ export class Poller {
             ],
           },
         );
+        repo.logAction(w.user_id, w.ticket_id, 'repair_verified', { title:w.label });
+        repo.closeWatch(w.id);
       } else if (this.expired(w)) {
         repo.closeWatch(w.id);
-        if (w.ticket_id) repo.updateTicket(w.ticket_id, { status: 'escalated' });
+        if (w.ticket_id) {
+          repo.updateTicket(w.ticket_id, { status: 'escalated' });
+          const ticket = repo.getTicket(w.ticket_id);
+          if (ticket && hermesAuto(this.ctx.config, ticket.severity) && !repo.handoffsForTicket(ticket.id).length)
+            await handToHermes(this.ctx, { ticket, note: 'Auto-Fix nach 72 Stunden ohne bestätigte Datei.' });
+        }
         const user = repo.getUser(w.user_id);
         await notifyAdmins(
           this.ctx,

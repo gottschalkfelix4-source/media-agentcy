@@ -72,6 +72,19 @@ test('wrong password is rejected, correct one sets a session cookie', async () =
   assert.equal((await req('GET', '/auth/me')).json.authenticated, true);
 });
 
+test('operations are session-only, validate actions and exclude secrets', async () => {
+  assert.equal((await web.request('/api/operations')).status,401);
+  const state = await req('GET','/operations');
+  assert.equal(state.status,200);
+  assert.ok(state.json.jobs.some((j:any) => j.name === 'backup'));
+  assert.ok(!JSON.stringify(state.json).includes('sk-secret'));
+  assert.equal((await req('POST','/operations/run/unknown',{})).status,404);
+  assert.equal((await req('POST','/operations/run/backup',{})).status,200);
+  assert.equal((await req('POST','/operations/settings',{ LLM_API_KEY:'invalid' })).status,400);
+  assert.equal((await req('POST','/operations/fallback',{ id:'invalid' })).status,400);
+  assert.equal((await req('POST','/operations/simulate',{})).status,400);
+});
+
 test('WhatsApp QR page needs the web login (or the token), never open', async () => {
   const anon = await web.request('/qr');
   assert.equal(anon.status, 401);
@@ -383,7 +396,7 @@ test('create user with Jellyfin account: credentials only via WhatsApp, welcome 
     assert.equal(r.json.jellyfin_user_id, 'jf-lina');
     assert.ok(!JSON.stringify(r.json).includes(passwords[0]), 'API response has no password');
     const toLina = () => sent.filter((s) => s.to === '4915100000077').map((s) => s.text);
-    assert.match(toLina()[0], new RegExp(`Passwort: ${passwords[0]}`));
+    assert.ok(toLina()[0].includes(`Passwort: ${passwords[0]}`));
     const start = Date.now();
     while (!toLina().includes('Bot-Antwort') && Date.now() - start < 3000) await new Promise((res) => setTimeout(res, 20));
     assert.ok(toLina().includes('Bot-Antwort'), 'welcome from the bot');

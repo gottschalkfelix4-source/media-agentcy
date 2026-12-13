@@ -1,3 +1,4 @@
+import { OperationsSummary } from './Operations';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Bot, Clapperboard, Coins, LifeBuoy, MessageSquare, RefreshCw, Users, Wrench } from 'lucide-react';
 import { useState } from 'react';
@@ -241,6 +242,7 @@ export function Dashboard() {
     <>
       <PageHeader title="Übersicht" subtitle={`${o.bot.name} läuft seit ${fmtDuration(now - parseDate(o.bot.startedAt).getTime())}`} />
 
+      <OperationsSummary />
       {(o.bot.whatsapp.state !== 'open' || o.bot.adminNumbers === 0) && (
         <div className="mb-5 space-y-2">
           {o.bot.whatsapp.state !== 'open' && (

@@ -26,6 +26,8 @@ export interface MediaCard {
   /** YYYY-MM-DD release date (movie) or first air date (series). */
   date?: string;
   posterUrl?: string;
+  trailer?: string;
+  rating?: number;
   overview?: string;
   seasons?: number;
   /** Seerr media status, if known (5 = available). */
@@ -98,6 +100,8 @@ export class SeerrClient {
       releaseDate?: string;
       firstAirDate?: string;
       overview?: string;
+      voteAverage?: number;
+      relatedVideos?: { site: string; type: string; key: string }[];
       numberOfSeasons?: number;
       seasons?: { seasonNumber: number; episodeCount: number; name: string }[];
       mediaInfo?: {
@@ -117,9 +121,12 @@ export class SeerrClient {
   /** What the user sees before confirming a request: title, date, poster. */
   async card(mediaType: 'movie' | 'tv', tmdbId: number): Promise<MediaCard> {
     const d = await this.details(mediaType, tmdbId);
+    const trailer = d.relatedVideos?.find(v => v.site === 'YouTube' && v.type === 'Trailer' && /^[\w-]{11}$/.test(v.key));
     return {
       title: d.title ?? d.name ?? `TMDB ${tmdbId}`,
       date: (mediaType === 'movie' ? d.releaseDate : d.firstAirDate) || undefined,
+      rating: d.voteAverage,
+      trailer: trailer ? 'https://youtu.be/' + trailer.key : undefined,
       posterUrl: d.posterPath ? `${TMDB_POSTER}${d.posterPath}` : undefined,
       overview: d.overview || undefined,
       seasons: d.numberOfSeasons,

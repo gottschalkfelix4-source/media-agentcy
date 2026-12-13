@@ -162,7 +162,7 @@ const USER_FIELDS = [
 export type UserPatch = Partial<Pick<User, (typeof USER_FIELDS)[number]>>;
 
 export class Repo {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(readonly db: DatabaseSync) {}
 
   private get<T>(sql: string, ...params: SQLInputValue[]): T | undefined {
     return this.db.prepare(sql).get(...params) as T | undefined;
@@ -763,6 +763,7 @@ export class Repo {
     this.db.exec('BEGIN');
     try {
       for (const table of ['messages', 'facts', 'watches', 'bot_requests', 'cleanup_offers', 'tickets']) this.run(`DELETE FROM ${table} WHERE user_id = ?`, id);
+      this.deleteKv('recommend_history:' + id);
       this.run('DELETE FROM notified WHERE user_id = ?', id);
       this.run('UPDATE action_log SET user_id = NULL WHERE user_id = ?', id);
       this.run('UPDATE llm_usage SET user_id = NULL WHERE user_id = ?', id);

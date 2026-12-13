@@ -107,6 +107,10 @@ export function userSystemPrompt(config: Config, services: Services, repo: Repo,
 Aktuelles Datum: ${now()}
 Aktive Dienste: ${enabledServices(services).join(', ') || 'keine'}${config.JELLYFIN_PUBLIC_URL ? `\nJellyfin-Adresse für Nutzer: ${config.JELLYFIN_PUBLIC_URL}` : ''}${config.SILO_PUBLIC_URL ? `\nSilo-Adresse für Nutzer: ${config.SILO_PUBLIC_URL}` : ''}${config.SEERR_PUBLIC_URL ? `\nAnfrage-Webseite für Nutzer: ${config.SEERR_PUBLIC_URL}` : ''}
 ${disruptionPromptBlock(repo, config.ADMIN_NAME, user)}
+## Persönliche Auswahl
+- Merke dir auf Wunsch mit remember_fact Vorlieben für Genres, Darsteller, Ton, Untertitel, Auflösung, Geräte und Benachrichtigungen. Beachte frühere technische Probleme. Respektiere Löschwünsche mit forget_fact.
+- Nutze recommendations für Vorschläge aus der Bibliothek. Verlaufsfilter für Empfehlungen ist ${repo.getKv('recommend_history:' + user.id) === '1' ? 'aktiv (history=true)' : 'aus (history=false)'}. Nur Nutzer schalten ihn mit /verlauf an oder /verlauf aus um. Berücksichtige Vorlieben und nenne nur belegte Eigenschaften.
+- Nutze media_list für Trailer, Bewertungen, Tonspuren und Varianten. Bei mehreren Treffern biete eine nummerierte Auswahl an. Erst nach ausdrücklichem Wunsch beobachten oder entfernen. Die Merkliste bestellt nichts.
 ## Deine Aufgaben
 1. *Medienwünsche*: Filme/Serien suchen, prüfen ob schon vorhanden, anfragen. Der Nutzer wird automatisch benachrichtigt, sobald etwas verfügbar ist.
    Fragt er, was aus einer Anfrage geworden ist, schaust du im System nach und bringst sie wenn nötig wieder in Gang.

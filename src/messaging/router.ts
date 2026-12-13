@@ -171,6 +171,21 @@ export class Router {
   }
 
   /** Queue a system event for a user (notifications, admin messages). */
+  deliverNotice(userId: number, event: string, cached: string | null, save: (reply: string) => void) {
+    return new Promise<void>((resolve, reject) => {
+      this.enqueue(userId, async () => {
+        const user = this.ctx.repo.getUser(userId);
+        if (!user || user.status !== 'active') return resolve();
+        const reply = cached ?? await this.agent.renderNotice(user, event);
+        save(reply);
+        await this.send(user, reply);
+        this.ctx.repo.addMessage(user.id, 'event', '[SYSTEM-EREIGNIS] ' + event);
+        this.ctx.repo.addMessage(user.id, 'assistant', reply);
+        resolve();
+      }, { onError: reject });
+    });
+  }
+
   dispatchEvent(userId: number, eventText: string) {
     this.enqueue(userId, async () => {
       const user = this.ctx.repo.getUser(userId);
@@ -184,6 +199,13 @@ export class Router {
     const cmd = text.trim().toLowerCase();
     if (!cmd.startsWith('/')) return false;
     switch (cmd.split(/\s+/)[0]) {
+      case '/verlauf': {
+        const key = 'recommend_history:' + user.id;
+        if (cmd === '/verlauf an' || cmd === '/verlauf aus') this.ctx.repo.setKv(key, cmd === '/verlauf an' ? '1' : '0');
+        const status = this.ctx.repo.getKv(key) === '1' ? 'aktiv' : 'aus';
+        await this.send(user, 'Gesehene Filme bei Empfehlungen ausblenden: ' + status + '. Ändern mit /verlauf an oder /verlauf aus.');
+        return true;
+      }
       case '/reset':
         this.ctx.repo.clearHistory(user.id);
         await this.send(user, '🧹 Gesprächsverlauf zurückgesetzt. Was ich mir dauerhaft über dich gemerkt habe, bleibt erhalten.');
@@ -192,7 +214,7 @@ export class Router {
       case '/help':
         await this.send(
           user,
-          `Ich bin ${this.ctx.config.BOT_NAME} 🤖 Schreib mir einfach ganz normal, z.B.:\n- "Kannst du Dune 2 besorgen?"\n- "Bei The Office S3E5 hängt der Ton"\n- "Was ist mit meinen Anfragen?"\n\nBefehle: /reset (Verlauf leeren)${user.role === 'admin' ? ', /status (Dienste prüfen)' : ''}`,
+          `Ich bin ${this.ctx.config.BOT_NAME} 🤖 Schreib mir einfach ganz normal, z.B.:\n- "Kannst du Dune 2 besorgen?"\n- "Bei The Office S3E5 hängt der Ton"\n- "Was ist mit meinen Anfragen?"\n\nBefehle: /verlauf an oder /verlauf aus (Empfehlungen), /reset (Verlauf leeren)${user.role === 'admin' ? ', /status (Dienste prüfen)' : ''}`,
         );
         return true;
       case '/status':

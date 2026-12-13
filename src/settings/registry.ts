@@ -228,6 +228,11 @@ export const SETTINGS: SettingDef[] = [
   { key: 'AUTOFIX_MAX_REPLACEMENTS_PER_DAY', group: 'autofix', label: 'Max. Ersetzungen pro Nutzer und Tag', type: 'int', default: '3' },
   { key: 'ADMIN_NOTIFY_AUTOFIX', group: 'autofix', label: 'Mich bei jedem Ersetzen informieren', type: 'bool', default: 'true', help: 'Gilt auch für Anfragen, die der Bot von sich aus wieder anstößt.' },
   {
+    key: 'CLEANUP_PROTECTED', group: 'cleanup', type: 'text', label: 'Geschützte TMDB-IDs', help: 'Kommagetrennt, z. B. movie:123, tv:456',
+  },
+  { key: 'CLEANUP_GRACE', group: 'cleanup', type: 'bool', default: 'false', label: '24 Stunden nach Nutzerzustimmung warten' },
+  { key: 'CLEANUP_REQUIRE_BIN', group: 'cleanup', type: 'bool', default: 'false', label: 'Nur mit eingerichtetem Radarr-/Sonarr-Papierkorb löschen' },
+  {
     key: 'CLEANUP_OFFERS',
     group: 'cleanup',
     label: 'Nach komplett gesehenen Titeln fragen, ob sie gelöscht werden können',
@@ -358,6 +363,8 @@ export const SETTINGS: SettingDef[] = [
     help: 'Nur einschalten, wenn die Oberfläche ausschließlich über einen Proxy (NPM, Traefik, SWAG …) erreichbar ist. Dann zählen X-Forwarded-For für die Login-Sperre und X-Forwarded-Proto für sichere Cookies.',
   },
   { key: 'HTTP_PORT', group: 'system', label: 'HTTP-Port', type: 'int', readOnly: true, restart: true, help: 'Nur per Umgebungsvariable änderbar.' },
+  { key:'ACCOUNT_SYNC', group:'access', type:'bool', default:'false', label:'Fehlende Medienkonten alle sechs Stunden verknüpfen', help:'Ergänzt aktive Nutzer anhand der Zuordnung aus dem Nutzerimport. Erst einschalten, wenn die Kontonamen eindeutig sind.' },
+  { key: 'MEDIA_CHECK_ROOT', group:'system', type:'text', label:'Verzeichnis für Dateiprüfung', readOnly:true, restart:true, help:'Nur über die Umgebung. Filmverzeichnis mit demselben Pfad wie in Radarr schreibgeschützt einbinden.' },
   { key: 'DATA_DIR', group: 'system', label: 'Datenverzeichnis', type: 'text', readOnly: true, restart: true, help: 'Nur per Umgebungsvariable änderbar.' },
 ];
 

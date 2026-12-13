@@ -1,3 +1,4 @@
+import { OperationsPage } from './pages/Operations';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, queryClient, setUnauthorizedHandler } from './api';
@@ -28,6 +29,7 @@ function Routes() {
   const { path } = useLocation();
   let m: Record<string, string> | null;
   if (path === '/' || path === '') return <Dashboard />;
+  if (path === '/operations') return <OperationsPage />;
   if (path === '/users') return <UsersPage />;
   if (path === '/users/import') return <UserImportPage />;
   if ((m = match('/users/:id', path))) return <UserDetailPage id={Number(m.id)} />;

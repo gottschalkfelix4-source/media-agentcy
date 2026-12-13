@@ -182,6 +182,11 @@ export async function hermesCallback(ctx: AppContext, authorization: string | un
   const user = repo.getUser(ticket.user_id);
   const who = user?.display_name ?? user?.push_name ?? 'Der Nutzer';
   if (status === 'fixed') {
+    if (repo.openWatches().some(w => w.ticket_id === ticket.id)) {
+      repo.appendTicketAction(ticket.id, 'verify', 'Hermes fertig, warte auf Dateinachweis');
+      await notifyAdmins(ctx, 'Hermes meldet Ticket #' + ticket.id + ' als repariert. Ich prüfe die Datei vor der Entwarnung.');
+      return { status: 200, body: { ok: true }, recheck: true };
+    }
     repo.updateTicket(ticket.id, { status: 'resolved', resolution: message });
     repo.closeWatchesForTicket(ticket.id);
     ctx.notify.notify({
@@ -204,6 +209,7 @@ export async function hermesCallback(ctx: AppContext, authorization: string | un
     }
     await notifyAdmins(ctx, `🤖 *Hermes* zu Ticket #${ticket.id}: ${message}`);
   } else {
+    repo.updateTicket(ticket.id, { status: 'escalated' });
     if (user_message) {
       ctx.notify.notify({
         userId: ticket.user_id,

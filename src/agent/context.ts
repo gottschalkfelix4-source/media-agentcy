@@ -50,6 +50,7 @@ export interface UserNotice {
 }
 
 export interface Notifier {
+  fixed?(userId: number, text: string): Promise<boolean>;
   /** Returns false when the same notice was already sent (or is already queued). */
   notify(notice: UserNotice): boolean;
   /** Delivers everything that is currently queued. */
@@ -83,6 +84,7 @@ export async function notifyAdmins(ctx: AppContext, text: string) {
   }
   for (const admin of admins) {
     try {
+      if (ctx.notify?.fixed) { await ctx.notify.fixed(admin.id, text); continue; }
       await ctx.messenger.sendText(admin, text);
       ctx.repo.addMessage(admin.id, 'assistant', text);
     } catch (err) {

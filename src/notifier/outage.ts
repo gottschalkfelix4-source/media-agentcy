@@ -118,6 +118,10 @@ async function allClear(ctx: AppContext, kind: Disruption['kind']) {
     const user = repo.getUser(id);
     if (!user || user.status !== 'active') continue;
     try {
+      if (ctx.notify?.fixed) {
+        if (await ctx.notify.fixed(user.id, text)) sent++;
+        continue;
+      }
       await messenger.sendText(user, text);
       repo.addMessage(user.id, 'assistant', text);
       sent++;

@@ -95,6 +95,10 @@ export async function sendDigest(ctx: AppContext) {
   let sent = 0;
   for (const user of digestRecipients(ctx)) {
     try {
+      if (ctx.notify?.fixed) {
+        if (await ctx.notify.fixed(user.id, text)) sent++;
+        continue;
+      }
       await messenger.sendText(user, text);
       repo.addMessage(user.id, 'assistant', text);
       sent++;

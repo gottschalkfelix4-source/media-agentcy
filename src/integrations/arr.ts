@@ -86,9 +86,14 @@ abstract class ArrBase {
     return h.map((x) => ({ type: x.type, source: x.source, message: x.message }));
   }
 
+  async hasRecycleBin() {
+    const config = await this.api.get<{ recycleBin?: string }>('/config/mediamanagement');
+    return !!config.recycleBin?.trim();
+  }
+
   async diskSpace() {
     const d = await this.api.get<{ path: string; freeSpace: number; totalSpace: number }[]>('/diskspace');
-    return d.map((x) => ({ path: x.path, free: formatBytes(x.freeSpace), total: formatBytes(x.totalSpace) }));
+    return d.map((x) => ({ path: x.path, freePercent: x.totalSpace ? Math.round(x.freeSpace * 100 / x.totalSpace) : null, free: formatBytes(x.freeSpace), total: formatBytes(x.totalSpace) }));
   }
 
   /** Removes a download from the queue and the download client, blocklists the release and lets the app search for another one. */
@@ -125,7 +130,7 @@ export class RadarrClient extends ArrBase {
     super('Radarr', baseUrl, apiKey);
   }
 
-  private async allMovies() {
+  async allMovies() {
     if (this.cache && Date.now() - this.cache.at < 60_000) return this.cache.movies;
     const movies = await this.api.get<RadarrMovie[]>('/movie');
     this.cache = { at: Date.now(), movies };
@@ -135,7 +140,7 @@ export class RadarrClient extends ArrBase {
   async find(opts: { title?: string; tmdbId?: number; year?: number }) {
     if (opts.tmdbId) {
       const res = await this.api.get<RadarrMovie[]>('/movie', { tmdbId: opts.tmdbId });
-      return res.map((m) => this.summary(m));
+      return res.filter(m => m.tmdbId === opts.tmdbId).map((m) => this.summary(m));
     }
     const movies = await this.allMovies();
     return movies
@@ -230,7 +235,7 @@ interface SonarrSeries {
   status?: string;
   alternateTitles?: { title: string }[];
   seasons?: { seasonNumber: number; monitored: boolean; statistics?: { episodeFileCount: number; episodeCount: number; totalEpisodeCount: number } }[];
-  statistics?: { episodeFileCount: number; episodeCount: number; totalEpisodeCount: number; percentOfEpisodes: number };
+  statistics?: { episodeFileCount: number; episodeCount: number; totalEpisodeCount: number; sizeOnDisk?: number; percentOfEpisodes: number };
 }
 
 interface SonarrEpisode {
@@ -251,7 +256,7 @@ export class SonarrClient extends ArrBase {
     super('Sonarr', baseUrl, apiKey);
   }
 
-  private async allSeries() {
+  async allSeries() {
     if (this.cache && Date.now() - this.cache.at < 60_000) return this.cache.series;
     const series = await this.api.get<SonarrSeries[]>('/series');
     this.cache = { at: Date.now(), series };
@@ -279,6 +284,7 @@ export class SonarrClient extends ArrBase {
       tmdbId: s.tmdbId,
       monitored: s.monitored,
       status: s.status,
+      size: formatBytes(s.statistics?.sizeOnDisk),
       episodesOnDisk: s.statistics ? `${s.statistics.episodeFileCount}/${s.statistics.episodeCount}` : undefined,
       seasons: s.seasons
         ?.filter((se) => se.seasonNumber > 0)

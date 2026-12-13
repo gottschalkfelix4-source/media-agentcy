@@ -24,13 +24,13 @@ function keysFor(e: ServerEvent): unknown[][] {
     case 'request':
       return [['requests'], ['user', e.userId], ['overview']];
     case 'activity':
-      return [['activity'], ['overview']];
+      return [['activity'], ['overview'], ['operations']];
     case 'runtime':
       return [['users'], ['user', e.userId], ['overview'], ['console']];
     case 'whatsapp':
       return [['whatsapp'], ['overview']];
     case 'settings':
-      return [['settings'], ['overview'], ['services']];
+      return [['settings'], ['overview'], ['services'], ['operations']];
     case 'log':
       return [['logs']];
   }

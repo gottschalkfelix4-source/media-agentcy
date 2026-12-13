@@ -57,7 +57,7 @@ export function createHttpApp(deps: { app: App; whatsapp?: WhatsAppClient; versi
 
   web.post('/webhook/seerr', (c) => {
     if (!tokenOk(c)) return c.text('unauthorized', 401);
-    setTimeout(() => void app.poller.runOnce(), 5000);
+    setTimeout(() => void app.poller.runOnce('availability'), 5000);
     return c.json({ ok: true });
   });
 
@@ -65,7 +65,10 @@ export function createHttpApp(deps: { app: App; whatsapp?: WhatsAppClient; versi
     const raw = await c.req.json().catch(() => undefined);
     const r = await hermesCallback(app.ctx, c.req.header('authorization'), raw);
     if (r.status === 401) logger.warn('Hermes-Rückmeldung mit unbekanntem Token abgelehnt');
-    if (r.recheck) setTimeout(() => void app.poller.runOnce(), 5000);
+    if (r.recheck) setTimeout(() => {
+      void app.poller.runOnce('health');
+      void app.poller.runOnce('watches');
+    }, 5000);
     return c.json(r.body, r.status as 200);
   });
 

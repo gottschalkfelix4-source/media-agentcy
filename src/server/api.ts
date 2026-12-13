@@ -1,3 +1,4 @@
+import { registerOperations } from './operations.js';
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
@@ -24,7 +25,7 @@ import { SESSION_COOKIE, type WebAuth } from './auth.js';
 import { syncRequests } from '../notifier/requestSync.js';
 import { ticketFinalKey } from '../notifier/notifications.js';
 import { getMaintenance, getOutage, setMaintenance } from '../notifier/outage.js';
-import { mergeAccounts, missingLinks, normalizePhone, type MediaAccountLists } from './userImport.js';
+import { syncAccounts, normalizePhone } from './userImport.js';
 
 export interface ApiDeps {
   app: App;
@@ -602,28 +603,7 @@ export function createApi(deps: ApiDeps) {
 
   // ---------------------------------------------------------------- user import
 
-  api.get('/user-import/candidates', async (c) => {
-    const { jellyfin, plex, silo, seerr } = ctx.services;
-    const lists: MediaAccountLists = {};
-    const errors: string[] = [];
-    await Promise.all([
-      jellyfin && jellyfin.users().then((l) => (lists.jellyfin = l), (err) => errors.push(`Jellyfin: ${errText(err)}`)),
-      plex && plex.users().then((l) => (lists.plex = l), (err) => errors.push(`Plex: ${errText(err)}`)),
-      silo && silo.users().then((l) => (lists.silo = l), (err) => errors.push(`Silo: ${errText(err)}`)),
-      seerr && seerr.users().then((l) => (lists.seerr = l), (err) => errors.push(`Jellyseerr: ${errText(err)}`)),
-    ]);
-    const users = repo.listUsers();
-    const candidates = mergeAccounts(lists, users);
-    // Known users get the accounts they are still missing (e.g. Jellyfin for users imported from Plex).
-    const linked: string[] = [];
-    for (const { userId, patch } of missingLinks(candidates, users)) {
-      repo.updateUser(userId, patch);
-      repo.logAction(userId, null, 'web_user_linked', patch);
-      const u = repo.getUser(userId)!;
-      linked.push(u.display_name ?? u.push_name ?? `+${u.wa_id}`);
-    }
-    return c.json({ sources: { jellyfin: !!jellyfin, plex: !!plex, silo: !!silo, seerr: !!seerr }, candidates, linked, errors });
-  });
+  api.get('/user-import/candidates', async (c) => c.json(await syncAccounts(ctx)));
 
   api.post('/user-import', async (c) => {
     const b = await body(
@@ -855,8 +835,10 @@ export function createApi(deps: ApiDeps) {
   });
 
   api.post('/poll', async (c) => {
-    await poller.runOnce();
-    return c.json({ ok: true, lastRun: poller.lastRun });
+    if (poller.busy) throw new HttpError(409, 'Es laufen bereits Hintergrundaufgaben.');
+    const ok = await poller.runOnce();
+    if (!ok) throw new HttpError(502, 'Mindestens eine Aufgabe ist fehlgeschlagen. Unter Aufgaben → Zeitplan nachsehen.');
+    return c.json({ ok, lastRun: poller.lastRun });
   });
 
   // ---------------------------------------------------------------- WhatsApp
@@ -927,6 +909,8 @@ export function createApi(deps: ApiDeps) {
     return { patch, config: preview.config };
   };
 
+  registerOperations(api, app, providers, id => previewFor(id, {}).config);
+
   api.get('/llm/providers', (c) => c.json(providers.list()));
 
   api.post('/llm/providers', async (c) => {
@@ -950,6 +934,7 @@ export function createApi(deps: ApiDeps) {
     const { patch } = previewFor(id, {});
     applyPatch(patch);
     providers.setActive(id);
+    if (repo.getKv('fallback_provider') === id) repo.deleteKv('fallback_provider');
     repo.logAction(null, null, 'web_llm_provider', { provider: providers.get(id)?.name });
     return c.json(providers.list());
   });
@@ -958,6 +943,7 @@ export function createApi(deps: ApiDeps) {
     const res = providers.remove(c.req.param('id'));
     if (res === 'not_found') throw new HttpError(404, 'Anbieter nicht gefunden');
     if (res === 'builtin') throw new HttpError(400, 'Eingebaute Anbieter können nicht gelöscht werden');
+    if (res === 'ok' && repo.getKv('fallback_provider') === c.req.param('id')) repo.deleteKv('fallback_provider');
     if (res === 'active') throw new HttpError(409, 'Der aktive Anbieter kann nicht gelöscht werden – erst einen anderen verwenden');
     return c.json(providers.list());
   });

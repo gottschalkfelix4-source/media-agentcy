@@ -1,3 +1,4 @@
+import type { AppContext } from '../agent/context.js';
 import type { User, UserPatch } from '../db/repo.js';
 
 /** Accounts as the integrations return them (only the fields the import needs). */
@@ -109,4 +110,30 @@ export function normalizePhone(raw: string): { phone: string } | { error: string
   if (!/^\d+$/.test(v)) return { error: 'Nur Ziffern, Leerzeichen und + erlaubt' };
   if (v.length < 8 || v.length > 15) return { error: 'Telefonnummer hat nicht die richtige Länge' };
   return { phone: v };
+}
+
+export async function syncAccounts(ctx: AppContext, automatic = false) {
+  const { jellyfin, plex, silo, seerr } = ctx.services;
+  const lists: MediaAccountLists = {};
+  const errors: string[] = [];
+  await Promise.all([
+    jellyfin && jellyfin.users().then((l) => (lists.jellyfin = l), (err) => errors.push(`Jellyfin: ${String(err).slice(0, 300)}`)),
+    plex && plex.users().then((l) => (lists.plex = l), (err) => errors.push(`Plex: ${String(err).slice(0, 300)}`)),
+    silo && silo.users().then((l) => (lists.silo = l), (err) => errors.push(`Silo: ${String(err).slice(0, 300)}`)),
+    seerr && seerr.users().then((l) => (lists.seerr = l), (err) => errors.push(`Jellyseerr: ${String(err).slice(0, 300)}`)),
+  ]);
+  const repo = ctx.repo;
+  if (automatic && errors.length) throw Error(errors.join(', '));
+  const users = repo.listUsers();
+  const candidates = mergeAccounts(lists, users);
+  // Known users get the accounts they are still missing (e.g. Jellyfin for users imported from Plex).
+  const linked: string[] = [];
+  for (const { userId, patch } of missingLinks(candidates, users)) {
+    if (automatic && repo.getUser(userId)?.status !== 'active') continue;
+    repo.updateUser(userId, patch);
+    repo.logAction(userId, null, 'web_user_linked', patch);
+    const u = repo.getUser(userId)!;
+    linked.push(u.display_name ?? u.push_name ?? `+${u.wa_id}`);
+  }
+  return { sources: { jellyfin: !!jellyfin, plex: !!plex, silo: !!silo, seerr: !!seerr }, candidates, linked, errors };
 }

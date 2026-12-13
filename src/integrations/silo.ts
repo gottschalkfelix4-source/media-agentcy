@@ -218,8 +218,7 @@ export class SiloClient {
     const states = await Promise.all(
       profiles.map(async (p) => {
         const it = await this.api
-          .get<SiloItem>(`/api/v2/admin/users/${sid(acc.id)}/profiles/${sid(p.id)}/catalog/items/${sid(itemId)}`)
-          .catch(() => undefined);
+          .get<SiloItem>(`/api/v2/admin/users/${sid(acc.id)}/profiles/${sid(p.id)}/catalog/items/${sid(itemId)}`);
         if (!it) return undefined;
         const d = { ...it.user_state, ...it.user_data };
         if (it.type === 'movie') return { total: 1, played: d.played ? 1 : 0, at: it.progress_updated_at };

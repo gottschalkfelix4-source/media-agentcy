@@ -7,6 +7,16 @@ import { Link } from '../router';
 
 /** Human-readable names for action_log entries. */
 const ACTIONS: Record<string, string> = {
+  repair_verified: 'Reparatur geprüft · Datei vorhanden',
+  llm_fallback: 'Ersatzanbieter aufgerufen',
+  notice_error: 'Versand fehlgeschlagen',
+  cleanup_kept: 'Titel behalten',
+  cleanup_error: 'Löschung abgebrochen',
+  notice_sent: 'Benachrichtigung versendet',
+  cleanup_started: 'Löschung gestartet',
+  cleanup_deleted: 'Medium gelöscht',
+  cleanup_blocked: 'Löschprüfung blockiert',
+  cleanup_agreed: 'Löschung zugestimmt',
   request_media: 'Medium angefragt',
   replace_file: 'Auto-Fix: Datei ersetzen',
   search_missing: 'Auto-Fix: Fehlendes suchen',

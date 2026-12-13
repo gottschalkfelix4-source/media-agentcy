@@ -20,6 +20,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Container prüfen
+        run: |
+          docker build -t media-check .
+          docker run -d -e WEB_PASSWORD=ci-only --name smoke -p 127.0.0.1:18080:8080 -e LLM_PROVIDER=custom -e LLM_BASE_URL=http://unused media-check
+          trap 'docker rm -f smoke' EXIT
+          curl --retry-all-errors --retry 15 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:18080/health
+
       - id: meta
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
@@ -43,6 +57,7 @@ jobs:
           outputs: type=registry,oci-mediatypes=false
           tags: |
             ghcr.io/gottschalkfelix4-source/media-agentcy:latest
+            ghcr.io/gottschalkfelix4-source/media-agentcy:sha-${{ github.sha }}
             ghcr.io/gottschalkfelix4-source/media-agentcy:${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -3,14 +3,15 @@ import { Bot, Globe, Inbox, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api, queryClient, type BotRequest } from '../api';
 import { Badge, Button, Card, EmptyState, ErrorBox, Input, Loading, PageHeader, RelTime, Segmented, toast, toastError } from '../components/ui';
-import { Link } from '../router';
+import { Link, useLocation } from '../router';
 
 type Filter = 'all' | 'waiting' | 'done';
 
 export function RequestsPage() {
   const q = useQuery({ queryKey: ['requests'], queryFn: () => api<BotRequest[]>('/requests') });
   const [filter, setFilter] = useState<Filter>('all');
-  const [search, setSearch] = useState('');
+  const { query } = useLocation();
+  const [search, setSearch] = useState(query.get('q') ?? '');
   const items = useMemo(() => {
     const s = search.trim().toLowerCase();
     return (q.data ?? [])

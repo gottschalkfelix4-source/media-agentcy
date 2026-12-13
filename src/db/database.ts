@@ -179,6 +179,21 @@ const MIGRATIONS: string[] = [
   ALTER TABLE users ADD COLUMN silo_username TEXT;  -- Silo login account (its profiles count together)
   ALTER TABLE users ADD COLUMN email TEXT;          -- contact address, needed to create a Silo account
   `,
+  `
+  CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL, payload TEXT NOT NULL, reply TEXT, recipient TEXT,
+    status TEXT NOT NULL DEFAULT 'buffered', attempts INTEGER NOT NULL DEFAULT 0,
+    due INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX outbox_buffer ON outbox(user_id,mode) WHERE status='buffered';
+  CREATE INDEX outbox_due ON outbox(status,due);
+  CREATE TABLE follows (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type TEXT NOT NULL, tmdb INTEGER NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL,
+    PRIMARY KEY(user_id,type,tmdb)
+  );
+  `,
 ];
 
 export function openDatabase(file: string): DatabaseSync {

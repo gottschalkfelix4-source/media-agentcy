@@ -181,7 +181,7 @@ test('Silo onboarding: no e-mail yet → the bot asks, the address creates the a
     const pw = siloCreated[0].password;
     assert.equal(pw.length, 12);
     const credentials = sent.filter((x) => x.to === u.wa_id).find((x) => x.text.includes('Silo-Zugang'))!.text;
-    assert.match(credentials, new RegExp(`Vorläufiges Passwort: ${pw}`));
+    assert.ok(credentials.includes(`Vorläufiges Passwort: ${pw}`));
     assert.match(credentials, /Adresse: https:\/\/silo\.example/);
     assert.ok(!seen.includes(pw), 'the LLM never sees the password');
     assert.ok(!app.repo.recentMessages(u.id, 20).some((m) => m.content.includes(pw)), 'history keeps no password');

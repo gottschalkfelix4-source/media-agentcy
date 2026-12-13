@@ -25,9 +25,13 @@ async function main() {
   whatsapp.onMessage = (msg) => router.onIncoming(msg);
   await whatsapp.start();
   poller.start();
+  const retry = () => void app.notifier.retryDue().catch(err => logger.error({ err }, 'Versandwarteschlange'));
+  retry();
+  const retryTimer = setInterval(retry, 15000);
 
   const shutdown = async (signal: string) => {
     logger.info(`${signal} empfangen – fahre herunter`);
+    clearInterval(retryTimer);
     poller.stop();
     server.close();
     await whatsapp.stop();

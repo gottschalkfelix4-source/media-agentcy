@@ -33,12 +33,30 @@ export function availabilityKey(title?: string | null, tmdbId?: number | null, m
 /** Key for the final message about a ticket, so Hermes and the web UI can't both send one. */
 export const ticketFinalKey = (ticketId: number) => `ticket:${ticketId}:final`;
 
+interface Delivery {
+  id: number;
+  user_id: number;
+  mode: string;
+  payload: string;
+  reply: string | null;
+  attempts: number;
+  recipient: string | null;
+}
+
 export class NotificationCenter implements Notifier {
   private buffer = new Map<number, BufferedNotice[]>();
   private timer?: NodeJS.Timeout;
   private pending = new Set<Promise<void>>();
 
-  constructor(private readonly ctx: Omit<AppContext, 'notify'>) {}
+  constructor(private readonly ctx: Omit<AppContext, 'notify'>,
+    private readonly deliver?: (userId: number, event: string, cached: string | null, save: (reply: string) => void) => Promise<void>) {
+    const db = ctx.repo.db;
+    db.exec("UPDATE outbox SET status='retry' WHERE status='sending'");
+    for (const row of db.prepare("SELECT * FROM outbox WHERE status='buffered'").all() as unknown as Delivery[]) {
+      this.buffer.set(row.user_id, [...(this.buffer.get(row.user_id) ?? []), ...JSON.parse(row.payload)]);
+    }
+    if (this.buffer.size) this.timer = setTimeout(() => void this.flush(), 15000);
+  }
 
   notify(notice: UserNotice): boolean {
     const mode = notice.mode ?? this.ctx.config.NOTIFY_STYLE;
@@ -58,6 +76,20 @@ export class NotificationCenter implements Notifier {
     const inherited = dropped.flatMap((n) => [n.key, ...(n.markKeys ?? [])]).filter((k): k is string => !!k);
     const markKeys = [...new Set([...(notice.markKeys ?? []), ...inherited])];
     kept.push({ ...notice, markKeys: markKeys.length ? markKeys : undefined, mode, dedupe });
+    const db = this.ctx.repo.db;
+    db.exec('BEGIN');
+    try {
+      db.prepare("DELETE FROM outbox WHERE user_id=? AND status='buffered'").run(notice.userId);
+      for (const kind of ['ai', 'template']) {
+        const batch = kept.filter(n => n.mode === kind);
+        if (batch.length) db.prepare('INSERT INTO outbox(user_id,mode,payload,updated,recipient) VALUES(?,?,?,?,?)')
+          .run(notice.userId, kind, JSON.stringify(batch), Date.now(), this.ctx.repo.getUser(notice.userId)?.wa_id ?? null);
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
     this.buffer.set(notice.userId, kept);
 
     const wait = this.ctx.config.NOTIFY_COALESCE_MS;
@@ -81,7 +113,7 @@ export class NotificationCenter implements Notifier {
 
   private track(p: Promise<void>) {
     this.pending.add(p);
-    void p.finally(() => this.pending.delete(p));
+    void p.catch(err => this.ctx.logger.error({err}, 'Versandwarteschlange')).finally(() => this.pending.delete(p));
   }
 
   private alreadySent(userId: number, key: string, dedupe: 'once' | number) {
@@ -96,39 +128,73 @@ export class NotificationCenter implements Notifier {
   private async flushUser(userId: number): Promise<void> {
     const list = this.buffer.get(userId);
     if (!list?.length) return;
+    const db = this.ctx.repo.db;
+    // Reserve dedupe keys and release durable batches atomically. Delivery is tracked separately.
+    db.exec('BEGIN');
+    let rows: Delivery[];
+    try {
+      for (const n of list) {
+        this.remember(userId, n.key);
+        for (const key of n.markKeys ?? []) this.remember(userId, key);
+      }
+      rows = db.prepare("UPDATE outbox SET status='retry' WHERE user_id=? AND status='buffered' RETURNING *")
+        .all(userId) as unknown as Delivery[];
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
     this.buffer.delete(userId);
-    // Remember before sending: a second event arriving during the send must not duplicate it.
-    for (const n of list) {
-      this.remember(userId, n.key);
-      for (const key of n.markKeys ?? []) this.remember(userId, key);
-    }
-
-    const user = this.ctx.repo.getUser(userId);
-    if (!user || user.status !== 'active') {
-      this.ctx.logger.debug({ user: userId, count: list.length }, 'Benachrichtigung für inaktiven Nutzer verworfen');
-      return;
-    }
-
-    const fixed = list.filter((n) => n.mode === 'template');
-    if (fixed.length) await this.sendFixed(userId, fixed.map((n) => n.template));
-
-    const ai = list.filter((n) => n.mode === 'ai');
-    if (ai.length) {
-      this.ctx.dispatchEvent(userId, mergeEvents(ai.map((n) => n.event)));
-      if (list.length > 1) this.ctx.logger.info({ user: userId, count: list.length }, 'Benachrichtigungen gebündelt');
-    }
+    await Promise.all(rows.map(row => this.send(row)));
   }
 
-  private async sendFixed(userId: number, texts: string[]) {
-    const user = this.ctx.repo.getUser(userId);
-    if (!user) return;
-    const text = [...new Set(texts)].join('\n\n');
+  async fixed(userId: number, text: string) {
+    const row = this.ctx.repo.db.prepare("INSERT INTO outbox(user_id,mode,payload,status,updated,recipient) VALUES(?,'template',?,'retry',?,?) RETURNING *")
+      .get(userId, JSON.stringify([{ template:text }]), Date.now(), this.ctx.repo.getUser(userId)?.wa_id ?? null) as unknown as Delivery;
+    await this.send(row);
+    return this.ctx.repo.db.prepare('SELECT status FROM outbox WHERE id=?').get(row.id)?.status === 'sent';
+  }
+
+  async retryDue(id?: number) {
+    const db = this.ctx.repo.db;
+    if (id !== undefined) db.prepare("UPDATE outbox SET status='retry', attempts=0, due=0 WHERE id=? AND status IN ('failed','retry')").run(id);
+    const rows = db.prepare("SELECT * FROM outbox WHERE status='retry' AND due<=? AND (? IS NULL OR id=?) ORDER BY id LIMIT 10")
+      .all(Date.now(), id ?? null, id ?? null) as unknown as Delivery[];
+    await Promise.all(rows.map(row => this.send(row)));
+  }
+
+  private async send(row: Delivery) {
+    const { repo, messenger, logger } = this.ctx;
+    const db = repo.db;
+    if (!db.prepare("UPDATE outbox SET status='sending', attempts=attempts+1 WHERE id=? AND status='retry'").run(row.id).changes) return;
+    const user = repo.getUser(row.user_id);
+    const finish = (status: string) => db.prepare("UPDATE outbox SET status=?, payload='[]', reply=NULL, updated=? WHERE id=?")
+      .run(status, Date.now(), row.id);
+    if (!user || user.status !== 'active' || user.wa_id !== row.recipient) { finish('cancelled'); return; }
+    const batch: BufferedNotice[] = JSON.parse(row.payload);
+    let text: string | undefined;
     try {
-      await this.ctx.messenger.sendText(user, text);
-      this.ctx.repo.addMessage(userId, 'assistant', text);
+      if (row.mode === 'template') {
+        text = [...new Set(batch.map(n => n.template))].join('\n\n');
+        await messenger.sendText(user, text);
+      } else {
+        const event = mergeEvents(batch.map(n => n.event));
+        if (this.deliver) await this.deliver(user.id, event, row.reply, reply => {
+          db.prepare('UPDATE outbox SET reply=? WHERE id=?').run(reply, row.id);
+        });
+        else await this.ctx.dispatchEvent(user.id, event);
+      }
     } catch (err) {
-      this.ctx.logger.warn({ err, user: userId }, 'Benachrichtigung konnte nicht gesendet werden');
+      const now = Date.now();
+      repo.logAction(user.id, null, 'notice_error', { id: row.id, attempt: row.attempts + 1 });
+      db.prepare('UPDATE outbox SET status=?, due=?, updated=? WHERE id=?')
+        .run(row.attempts >= 5 ? 'failed' : 'retry', now + 30000 * 2 ** row.attempts, now, row.id);
+      logger.warn({ err, user: user.id }, 'Versand fehlgeschlagen');
+      return;
     }
+    finish('sent');
+    if (text) repo.addMessage(user.id, 'assistant', text);
+    repo.logAction(user.id, null, 'notice_sent', { id: row.id, count: batch.length });
   }
 }
 

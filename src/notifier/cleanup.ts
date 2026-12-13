@@ -13,7 +13,9 @@ const RECHECK_MS = 24 * 3_600_000;
 /** At most one question per user and week, so nobody is nagged. */
 const ASK_AGAIN_MS = 7 * 24 * 3_600_000;
 const MAX_CHECKS_PER_RUN = 10;
-const MAX_FOREIGN_JELLYFIN_USERS = 40;
+export function protectedTitle(ctx: AppContext, type: string, id: number) {
+  return ctx.config.CLEANUP_PROTECTED.split(/[,\s]+/).includes(type + ':' + id);
+}
 /** Questions only go out at a decent time of day (local time, TZ env). */
 const ASK_FROM_HOUR = 9;
 const ASK_UNTIL_HOUR = 21;
@@ -41,9 +43,9 @@ interface TitleRefs {
 async function resolveTitle(ctx: AppContext, type: 'movie' | 'tv', tmdbId: number, title: string): Promise<TitleRefs> {
   const { jellyfin, plex, silo } = ctx.services;
   const [jf, px, si] = await Promise.all([
-    jellyfin ? jellyfin.findByTmdb(type, tmdbId, title).catch(() => undefined) : undefined,
-    plex ? plex.findByTmdb(type, tmdbId, title).catch(() => undefined) : undefined,
-    silo ? silo.findByTmdb(type, tmdbId, title).catch(() => undefined) : undefined,
+    jellyfin ? jellyfin.findByTmdb(type, tmdbId, title) : undefined,
+    plex ? plex.findByTmdb(type, tmdbId, title) : undefined,
+    silo ? silo.findByTmdb(type, tmdbId, title) : undefined,
   ]);
   return { jellyfinId: jf?.id, plexKey: px?.ratingKey, siloId: si?.id };
 }
@@ -56,15 +58,18 @@ export async function progressOf(ctx: AppContext, user: User, refs: TitleRefs, t
   const found: Progress[] = [];
   if (jellyfin && user.jellyfin_user_id && refs.jellyfinId) {
     const p = toProgress(await jellyfin.watchState(user.jellyfin_user_id, refs.jellyfinId, type));
-    if (p) found.push(p);
+    if (!p) throw Error('Wiedergabestatus unbekannt');
+    found.push(p);
   }
   if (plex && user.plex_username && refs.plexKey) {
     const p = toProgress(await plex.watchState(user.plex_username, refs.plexKey, type));
-    if (p) found.push(p);
+    if (!p) throw Error('Wiedergabestatus unbekannt');
+    found.push(p);
   }
   if (silo && user.silo_username && refs.siloId) {
     const p = toProgress(await silo.watchState(user.silo_username, refs.siloId));
-    if (p) found.push(p);
+    if (!p) throw Error('Wiedergabestatus unbekannt');
+    found.push(p);
   }
   if (!found.length) return undefined;
   const last = found.map((p) => p.lastPlayed).filter((d): d is number => d !== undefined);
@@ -83,15 +88,15 @@ export async function othersStillOpen(ctx: AppContext, owner: User, type: 'movie
     if (u.id === owner.id) continue;
     if (u.jellyfin_user_id) seen.add(u.jellyfin_user_id);
     const requested = repo.hasBotRequest(u.id, '', '', tmdbId, type);
-    const p = await progressOf(ctx, u, refs, type).catch(() => undefined);
+    const p = await progressOf(ctx, u, refs, type);
     if (requested && !p?.complete) return true;
     if (p?.started && !p.complete) return true;
   }
   if (services.jellyfin && refs.jellyfinId) {
     const accounts = (await services.jellyfin.users()).filter((a) => !a.disabled && a.id !== owner.jellyfin_user_id && !seen.has(a.id));
-    for (const a of accounts.slice(0, MAX_FOREIGN_JELLYFIN_USERS)) {
-      const p = toProgress(await services.jellyfin.watchState(a.id, refs.jellyfinId, type).catch(() => undefined));
-      if (p?.started && !p.complete) return true;
+    for (const a of accounts) {
+      const p = toProgress(await services.jellyfin.watchState(a.id, refs.jellyfinId, type));
+      if (!p || (p.started && !p.complete)) return true;
     }
   }
   return false;
@@ -101,7 +106,8 @@ export async function othersStillOpen(ctx: AppContext, owner: User, type: 'movie
  * True when the title may be offered: requester finished it at least CLEANUP_AFTER_DAYS ago, nobody else has it
  * open, a series has ended. Without a known playback date (e.g. only marked as watched) the waiting time is skipped.
  */
-async function offerable(ctx: AppContext, user: User, r: BotRequest & { tmdb_id: number }, now: Date) {
+async function offerable(ctx: AppContext, user: User, r: Pick<BotRequest, 'title' | 'media_type'> & { tmdb_id: number }, now: Date) {
+  if (protectedTitle(ctx, r.media_type, r.tmdb_id)) return false;
   const refs = await resolveTitle(ctx, r.media_type, r.tmdb_id, r.title);
   if (!knownAnywhere(refs)) return false;
   const mine = await progressOf(ctx, user, refs, r.media_type);
@@ -179,8 +185,6 @@ export async function checkCleanupOffers(ctx: AppContext, notify: Notify, now = 
  */
 export async function stillDeletable(ctx: AppContext, offer: { user_id: number; tmdb_id: number; media_type: 'movie' | 'tv'; title: string }) {
   const user = ctx.repo.getUser(offer.user_id);
-  if (!user) return true;
-  const refs = await resolveTitle(ctx, offer.media_type, offer.tmdb_id, offer.title);
-  if (!knownAnywhere(refs)) return true;
-  return !(await othersStillOpen(ctx, user, offer.media_type, offer.tmdb_id, refs));
+  if (!user || user.status !== 'active' || protectedTitle(ctx, offer.media_type, offer.tmdb_id)) return false;
+  return offerable(ctx, user, offer, new Date());
 }

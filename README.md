@@ -18,13 +18,17 @@
 
 ![Übersicht der Web-Oberfläche](docs/screenshots/dashboard.png)
 
+## Neu in 0.2.0
+
+Unter **Aufgaben** findest du offene Freigaben, überfällige Anfragen, Versandprobleme, Medienprüfung, Zeitplan, KI-Test und Sicherungen. Die [Betriebsanleitung](docs/betrieb.md) erklärt die optionalen Funktionen, das Wiederherstellen der Datenbank und den Wechsel auf eine frühere Version.
+
 ## Was der Bot kann
 
 | | |
 |---|---|
 | 🎬 **Medienwünsche** | „Kannst du Dune 2 besorgen?“ → Suche über Jellyseerr/Overseerr oder Ombi, der Bot schickt Cover, Titel und Erscheinungsdatum und fragt erst nach einem „Ja“ an (keine Anfragen für den falschen Film), Anfrage im Namen des Nutzers, Tageslimit pro Nutzer |
 | 🔍 **Anfragen nachverfolgen** | „Was ist mit meiner Anfrage?“ → der Bot prüft Jellyseerr, Radarr/Sonarr und die Mediathek, erklärt in einfachen Worten, wo es hängt, und hilft gleich: neu suchen, Mediathek neu einlesen, Anfrage wiederholen oder den Admin erinnern (mit Sperrfrist gegen Dauerschleifen) |
-| 🔔 **Benachrichtigungen** | Sobald eine Anfrage verfügbar ist, bekommt der Nutzer eine persönliche WhatsApp, auch für Anfragen von der Jellyseerr-Webseite. Die Nachricht sagt nur „jetzt verfügbar“, ohne Jellyfin und Plex zu unterscheiden. Mehrere Ereignisse für denselben Nutzer werden gebündelt, und dasselbe Ereignis wird nie doppelt gemeldet – auch wenn Anfrage, Webseite und Auto-Fix gleichzeitig fertig werden |
+| 🔔 **Benachrichtigungen** | Sobald eine Anfrage verfügbar ist, bekommt der Nutzer eine persönliche WhatsApp, auch für Anfragen von der Jellyseerr-Webseite. Die Nachricht sagt nur „jetzt verfügbar“, ohne Jellyfin und Plex zu unterscheiden. Mehrere Ereignisse für denselben Nutzer werden gebündelt, und der Bot fasst doppelte Ereignisse zusammen – auch wenn Anfrage, Webseite und Auto-Fix gleichzeitig fertig werden |
 | ⏳ **Hängende Anfragen** | Liegt eine Anfrage länger als 3 Tage, prüft der Bot sie selbst und stößt an, was er kann (neu suchen, Mediathek einlesen, Anfrage wiederholen). Du bekommst eine Sammelnachricht: was er angestoßen hat und was dich braucht |
 | 🧹 **Aufräumen** | Hat ein Nutzer einen Film oder eine beendete Serie selbst angefragt und komplett geschaut und hat sie sonst niemand offen, fragt der Bot ihn (höchstens einmal pro Woche), ob sie gelöscht werden kann. Bei Ja bekommst du eine Freigabe-Nachricht und gibst per Chat „löschen“ oder „behalten“. Erst dann entfernt der Bot den Titel samt Dateien aus Radarr/Sonarr und Jellyseerr. Gefragt wird frühestens `CLEANUP_AFTER_DAYS` Tage (Standard 7) nach dem letzten Schauen. Beides lässt sich in der Web-Oberfläche unter Einstellungen → Aufräumen ändern, abschalten mit `CLEANUP_OFFERS=false` |
 | 🌐 **Webseiten-Anfragen zuordnen** | Anfragen von der Jellyseerr-/Ombi-Webseite landen automatisch beim richtigen Nutzer (über Jellyseerr-ID, Jellyfin-, Plex- oder Ombi-Name) und erscheinen unter *Anfragen*. Schon Fertiges wird still abgelegt, Wartendes gemeldet, sobald es da ist |
@@ -344,14 +348,14 @@ npm run screenshots
 
 **Image bauen und in die Registry schieben:**
 
-Das passiert automatisch: Bei jedem Push auf `master` baut der GitHub-Workflow `.github/workflows/docker.yml` das Image und schiebt es als `latest` und mit der Version aus `package.json` nach ghcr.io. Unter Actions → Docker-Image → „Run workflow“ lässt er sich auch von Hand starten.
+Das passiert automatisch: Bei jedem Push auf `master` prüft der GitHub-Workflow Typen, Tests und Containerstart. Anschließend baut `.github/workflows/docker.yml` das Image und schiebt es als `latest` sowie mit Versionsnummer und `sha-<Commit>` nach ghcr.io. Unter Actions → Docker-Image → „Run workflow“ lässt er sich auch von Hand starten.
 
 Von Hand geht es so:
 
 ```bash
 gh auth refresh -s write:packages
 gh auth token | docker login ghcr.io -u gottschalkfelix4-source --password-stdin
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg VERSION=0.1.0 --output type=registry,oci-mediatypes=false -t ghcr.io/gottschalkfelix4-source/media-agentcy:latest -t ghcr.io/gottschalkfelix4-source/media-agentcy:0.1.0 .
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg VERSION=0.2.0 --output type=registry,oci-mediatypes=false -t ghcr.io/gottschalkfelix4-source/media-agentcy:latest -t ghcr.io/gottschalkfelix4-source/media-agentcy:0.2.0 .
 ```
 
 Der Login ist nur einmal nötig. Der Build-Befehl baut und pusht in einem Schritt. Die Optionen sind nötig:

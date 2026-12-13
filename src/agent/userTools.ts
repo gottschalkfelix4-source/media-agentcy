@@ -1,3 +1,4 @@
+import { discovery, recommendations } from './discovery.js';
 import { z } from 'zod';
 import { pingAll } from '../integrations/index.js';
 import { MEDIA_STATUS, REQUEST_STATUS } from '../integrations/seerr.js';
@@ -83,7 +84,8 @@ export const confirmMedia = defineTool({
       ? `📅 ${released ? (mediaType === 'movie' ? 'Erschienen' : 'Erstausstrahlung') : 'Erscheint'} am ${germanDate(card.date)}`
       : '📅 Erscheinungsdatum unbekannt';
     const overview = card.overview ? `\n\n${card.overview.length > 220 ? `${card.overview.slice(0, 220).trimEnd()}…` : card.overview}` : '';
-    const caption = `${mediaType === 'movie' ? '🎬' : '📺'} *${card.title}* (${kind})\n${dateLine}${overview}`;
+    const extras = [('rating' in card && card.rating) ? '⭐ ' + card.rating + '/10' : '', 'trailer' in card && card.trailer ? 'Trailer: ' + card.trailer : ''].filter(Boolean);
+    const caption = `${mediaType === 'movie' ? '🎬' : '📺'} *${card.title}* (${kind})\n${dateLine}${overview}${extras.length ? '\n' + extras.join('\n') : ''}`;
 
     if (!ctx.turn.quiet) {
       if (card.posterUrl && ctx.messenger.sendImage) {
@@ -718,6 +720,7 @@ export const serviceStatus = defineTool({
 });
 
 export const userTools: Tool[] = [
+  discovery, recommendations,
   searchMedia,
   confirmMedia,
   requestMedia,

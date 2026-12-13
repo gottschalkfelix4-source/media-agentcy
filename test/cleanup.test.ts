@@ -36,6 +36,7 @@ before(async () => {
   Object.assign(process.env, {
     DATA_DIR: mkdtempSync(path.join(tmpdir(), 'mag-clean-')),
     LOG_LEVEL: 'silent',
+    NOTIFY_STYLE: 'template',
     ADMIN_NUMBERS: '4915199999990',
     LLM_PROVIDER: 'custom',
     LLM_BASE_URL: 'http://unused',
@@ -109,15 +110,34 @@ test('only fully watched titles that nobody else has open are offered; yes goes 
   assert.equal(agreed.status, 'agreed');
   assert.ok(sent.some((s) => s.text.includes('Löschfreigabe') && s.text.includes('Fertig-Film')));
   await assert.rejects(answerCleanup.run({ offerId: offer.id, agree: false }, ctx), /schon beantwortet/);
-  await assert.rejects(decideCleanup.run({ offerId: offer.id, action: 'delete', force: false }, toolCtx(lena)), /Nur der Admin/);
+  await assert.rejects(decideCleanup.run({ offerId: offer.id, action: 'delete' }, toolCtx(lena)), /Nur der Admin/);
 
   const admin = app.repo.listAdmins()[0];
-  const res = (await decideCleanup.run({ offerId: offer.id, action: 'delete', force: false }, toolCtx(admin, true))) as { deleted: string };
+  const remove = () => decideCleanup.run({ offerId: offer.id, action: 'delete' }, toolCtx(admin, true));
+  app.ctx.config.CLEANUP_PROTECTED = 'movie:100';
+  await assert.rejects(remove(), /geschützt/);
+  app.ctx.config.CLEANUP_PROTECTED = '';
+  app.ctx.config.CLEANUP_GRACE = true;
+  await assert.rejects(remove(), /24 Stunden/);
+  app.ctx.config.CLEANUP_GRACE = false;
+  const jf = app.ctx.services.jellyfin!;
+  const original = jf.watchState;
+  jf.watchState = async () => { throw Error('offline'); };
+  await assert.rejects(remove(), /unvollständig/);
+  jf.watchState = original;
+  const users = jf.users;
+  jf.users = async () => Array.from({length:41},(_,i) => ({id:'extra'+i,disabled:false})) as never;
+  played.extra40 = {100:[1,2]};
+  await assert.rejects(remove(), /noch offen/);
+  jf.users = users;
+  assert.deepEqual(deleted,[]);
+  const res = (await decideCleanup.run({ offerId: offer.id, action: 'delete' }, toolCtx(admin, true))) as { deleted: string };
   assert.equal(res.deleted, 'Fertig-Film');
   assert.deepEqual(deleted, [1100]);
   assert.equal(app.repo.getCleanupOffer(offer.id)!.status, 'deleted');
   assert.equal(app.repo.getTicket(agreed.ticket_id!)!.status, 'resolved');
-  assert.match(events.at(-1)!.text, /gelöscht/);
+  await app.notifier.flush();
+  assert.ok(sent.some(s => s.to === lena.wa_id && s.text.includes('gelöscht')));
 });
 
 test('a no is remembered and never asked again; running series are skipped; a second viewer blocks deletion', async () => {
@@ -144,7 +164,7 @@ test('a no is remembered and never asked again; running series are skipped; a se
   await answerCleanup.run({ offerId: agreedOffer.id, agree: true }, toolCtx(mia));
   request(ben.id, 300, 'movie', 'Gemeinsamer Film');
   const admin = app.repo.listAdmins()[0];
-  await assert.rejects(decideCleanup.run({ offerId: agreedOffer.id, action: 'delete', force: false }, toolCtx(admin, true)), /noch offen/);
+  await assert.rejects(decideCleanup.run({ offerId: agreedOffer.id, action: 'delete' }, toolCtx(admin, true)), /noch offen/);
   assert.equal(app.repo.getCleanupOffer(agreedOffer.id)!.status, 'agreed');
 });
 

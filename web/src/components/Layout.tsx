@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  ListChecks,
   Bot,
   Inbox,
   LayoutDashboard,
@@ -25,6 +26,7 @@ import { Dot, IconButton, cx, type Tone } from './ui';
 
 const NAV = [
   { to: '/', label: 'Übersicht', icon: LayoutDashboard },
+  { to: '/operations', label: 'Aufgaben', icon: ListChecks },
   { to: '/users', label: 'Nutzer', icon: Users },
   { to: '/tickets', label: 'Tickets', icon: LifeBuoy },
   { to: '/requests', label: 'Anfragen', icon: Inbox },

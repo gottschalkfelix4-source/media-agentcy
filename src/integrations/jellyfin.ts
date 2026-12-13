@@ -15,6 +15,9 @@ interface JfItem {
   Id: string;
   Name: string;
   Type: string;
+  Genres?: string[];
+  CommunityRating?: number;
+  People?: { Name: string; Type: string }[];
   ProductionYear?: number;
   SeriesName?: string;
   ParentIndexNumber?: number;
@@ -77,6 +80,26 @@ export class JellyfinClient {
       Fields: 'Path,ProviderIds,DateCreated,MediaSources',
     });
     return res.Items.map((it) => summarizeItem(it));
+  }
+
+  async suggestions(userId: string, history: boolean) {
+    const { Items } = await this.api.get<{ Items: JfItem[] }>('/Items', {
+      userId, Recursive: true, IncludeItemTypes: 'Movie', Limit: 80, SortBy: 'CommunityRating', SortOrder: 'Descending',
+      EnableUserData: history, Fields: 'Genres,People,MediaSources,ProviderIds', ...(history ? { IsPlayed: false } : {}),
+    });
+    return Items.map(i => ({
+      title: i.Name, year: i.ProductionYear, rating: i.CommunityRating, genres: i.Genres,
+      actors: i.People?.filter(p => p.Type === 'Actor').slice(0, 5).map(p => p.Name),
+      audio: summarizeItem(i, true).audio, tmdb: i.ProviderIds?.Tmdb,
+    }));
+  }
+
+  async userVersions(userId: string, type: 'tv' | 'movie', title: string, tmdb: number) {
+    const { Items } = await this.api.get<{ Items:JfItem[] }>('/Items', {
+      userId, Recursive:true, IncludeItemTypes:type === 'tv' ? 'Series' : 'Movie', SearchTerm:title,
+      Fields:'ProviderIds,MediaSources', Limit:25,
+    });
+    return Items.filter(item => item.ProviderIds?.Tmdb === String(tmdb)).flatMap(item => summarizeItem(item).versions ?? []);
   }
 
   async item(id: string) {
@@ -216,6 +239,7 @@ function summarizeItem(it: JfItem, detailed = false) {
     path: detailed ? (src?.Path ?? it.Path) : undefined,
     container: src?.Container,
     sizeBytes: src?.Size,
+    versions: it.MediaSources?.map(v => ({ size: v.Size, container: v.Container, streams: v.MediaStreams?.map(s => s.DisplayTitle ?? s.Language).filter(Boolean) })),
     ...(detailed
       ? {
           video: streams.filter((s) => s.Type === 'Video').map((s) => `${s.Codec} ${s.Height ?? ''}p`.trim()),

@@ -19,8 +19,8 @@ export function Card({ children, className, title, actions, padded = true }: { c
   return (
     <section className={cx('rounded-xl border border-line bg-surface shadow-card', className)}>
       {(title || actions) && (
-        <header className="flex min-h-12 items-center justify-between gap-3 border-b border-line px-4 py-2.5">
-          <h2 className="text-[13px] font-semibold text-fg">{title}</h2>
+        <header className="flex min-h-13 items-center justify-between gap-3 border-b border-line px-5 py-3">
+          <h2 className="text-[15px] tracking-tight font-semibold text-fg">{title}</h2>
           {actions && <div className="flex items-center gap-2">{actions}</div>}
         </header>
       )}
@@ -31,9 +31,9 @@ export function Card({ children, className, title, actions, padded = true }: { c
 
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold tracking-tight text-fg">{title}</h1>
+        <h1 className="text-[26px] leading-tight font-semibold tracking-tight text-fg">{title}</h1>
         {subtitle && <p className="mt-0.5 text-[13px] text-fg-3">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

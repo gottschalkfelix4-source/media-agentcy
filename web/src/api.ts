@@ -167,6 +167,7 @@ export interface UsageDay {
 
 export interface Overview {
   bot: {
+    voiceFailure?: { at:string; timeout:boolean; download:boolean };
     name: string;
     version: string;
     startedAt: string;

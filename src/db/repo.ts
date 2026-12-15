@@ -693,6 +693,17 @@ export class Repo {
     return this.all<{ status: string; c: number }>('SELECT status, COUNT(*) AS c FROM tickets GROUP BY status');
   }
 
+  recentVoiceFailure() {
+    const row = this.get<{action: string; created_at:string; details: string | null}>(
+      `SELECT action, created_at, details FROM action_log
+       WHERE action IN ('voice_transcribed','voice_failed') AND created_at >= datetime('now','-1 day')
+       ORDER BY id DESC LIMIT 1`,
+    );
+    if (row?.action !== 'voice_failed') return;
+    const details = JSON.parse(row.details ?? '{}');
+    return { at:row.created_at, download:details?.stage === 'download', timeout:details?.timeout === true };
+  }
+
   messagesByDay(days: number) {
     return this.all<{ day: string; incoming: number; outgoing: number }>(
       `SELECT date(created_at) AS day,
@@ -729,7 +740,7 @@ export class Repo {
   listBotRequests(opts: { userId?: number; limit?: number } = {}) {
     return this.all<BotRequest & { user_name: string | null }>(
       `SELECT r.*, COALESCE(u.display_name, u.push_name, u.wa_id) AS user_name FROM bot_requests r JOIN users u ON u.id = r.user_id
-       ${opts.userId ? 'WHERE r.user_id = ?' : ''} ORDER BY r.id DESC LIMIT ?`,
+       ${opts.userId ? 'WHERE r.user_id = ?' : ''} ORDER BY r.created_at DESC, r.id DESC LIMIT ?`,
       ...(opts.userId ? [opts.userId] : []),
       opts.limit ?? 200,
     );

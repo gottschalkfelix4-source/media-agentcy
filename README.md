@@ -248,6 +248,10 @@ docker compose up -d --build
 
 ## Web-Oberfläche
 
+Mit **Strg + K** oder **⌘ + K** öffnest du die Schnellsuche für Seiten, Nutzer, Tickets und Medienanfragen. Mit den Pfeiltasten wählst du einen Treffer aus. Enter öffnet ihn, Esc schließt die Suche. Bei Tickets und Anfragen durchsucht sie jeweils die letzten 300 Einträge.
+
+Die Übersicht zeigt den Nachrichtenverlauf für 7, 14 oder 30 Tage. Der Knopf **Anfragen prüfen** gleicht nur Medienanfragen ab. Fehler der letzten Sprachnachricht bleiben bis zur nächsten erfolgreichen Umwandlung oder bis zu 24 Stunden sichtbar.
+
 - **Übersicht**: WhatsApp-Status, aktive Bots, wartende Nutzer, eskalierte Tickets, Nachrichten- und Token-Verbrauch, Zustand der Dienste, was gerade läuft. Dazu die Karte *Störungen & Wartung*: erkannte Ausfälle sehen, Wartungshinweis mit Dauer setzen, aufheben und Entwarnung schicken
 - **Nutzer**: alle Nummern mit Status (wartet / aktiv / gesperrt) und Live-Status des jeweiligen Bots (antwortet, sammelt Nachrichten, pausiert, Fehler). Freischalten, sperren, löschen, anlegen
 - **Nutzer importieren**: Konten aus Jellyfin, Plex, Silo und Jellyseerr übernehmen, pro Person zusammengeführt, WhatsApp-Nummer eintragen. Bestehende Nutzer werden erkannt und nur verknüpft
@@ -256,7 +260,7 @@ docker compose up -d --build
 - **Tickets**: Status, Dringlichkeit, Lösung setzen und den Nutzer optional per WhatsApp informieren
 - **Anfragen**: alles, was über den Bot oder auf der Jellyseerr-/Ombi-Webseite angefragt wurde, mit Nutzer und Status. Webseiten-Anfragen werden bei jeder Prüfung (alle 5 min) automatisch übernommen, *Jetzt abgleichen* holt sie sofort
 - **Missbrauchsschutz**: Beim Nutzer unter *Nutzung* siehst du die Zähler der letzten 24 h. Ist der Bot für jemanden pausiert, steht das im Chat, und *Limits aufheben* gibt ihn wieder frei
-- **Admin-Agent**: derselbe Admin-Chat wie per WhatsApp, plus Rundnachricht an alle. Über die Sprechblase unten rechts ist der Chat auf jeder Seite erreichbar.
+- **Admin-Agent**: derselbe Admin-Chat wie per WhatsApp, plus Rundnachricht an alle. Über die Sprechblase in der Kopfzeile ist der Chat auf jeder Seite erreichbar.
 - **WhatsApp**: QR-Code scannen, neu verbinden, abmelden
 - **Aktivität & Logs**: Aktionsprotokoll des Bots und Live-Logs
 - **Einstellungen**: alle Optionen aus `.env`, live übernommen

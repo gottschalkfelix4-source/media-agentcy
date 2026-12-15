@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { Operations, Simulation } from '../../../src/operations.types';
 import { api, queryClient } from '../api';
 import { Button, Card, ErrorBox, Input, Loading, PageHeader, Select, toast, toastError } from '../components/ui';
-import { Link } from '../router';
+import { Link, useLocation } from '../router';
 
 const labels: Record<string,string> = {
   accounts:'Konten abgleichen', health:'Erreichbarkeit', 'request-sync':'Webanfragen abgleichen', 'bot-requests':'Bot-Anfragen',
@@ -13,23 +13,11 @@ const labels: Record<string,string> = {
 };
 const date = (value: string | number) => new Date(value).toLocaleString('de-DE',{ dateStyle:'short',timeStyle:'short' });
 const row = 'flex flex-wrap items-center justify-between gap-3 border-b border-line py-3 last:border-0';
-function useOperations() {
+export function useOperations() {
   return useQuery({ queryKey:['operations'], queryFn:() => api<Operations>('/operations'), refetchInterval:10000 });
 }
 
-export function OperationsSummary() {
-  const { data } = useOperations();
-  if (!data) return null;
-  const failures = data.deliveries.filter(d => ['failed','retry'].includes(d.status)).length;
-  return <Link to="/operations" className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-line px-4 py-3 text-sm hover:bg-surface-2">
-    <strong>Aufgaben und Betrieb</strong>
-    <span>{data.tasks.length} offen</span>
-    <span className={failures ? 'text-danger' : ''}>{failures} Versandprobleme</span>
-    {data.jobs.some(job => job.history[0]?.ok === false) && <span className="text-danger">Aufgabe fehlgeschlagen</span>}
-    <span>{data.audit ? data.audit.count + ' Prüfhinweise' : 'Medienprüfung ausstehend'}</span>
-    <span className="ml-auto text-fg-3">{data.audit?.disks[0] ?? 'Details ansehen →'}</span>
-  </Link>;
-}
+const tabs = ['Aufgaben','Versand','Zeitplan','KI-Test','Sicherungen'];
 
 function Lab({ providers }: Pick<Operations,'providers'>) {
   const [admin,setAdmin] = useState(false);
@@ -62,7 +50,8 @@ function Lab({ providers }: Pick<Operations,'providers'>) {
 
 export function OperationsPage() {
   const q = useOperations();
-  const [tab,setTab] = useState('Aufgaben');
+  const { query } = useLocation();
+  const tab = tabs.find(t => t === query.get('tab')) ?? tabs[0];
   const action = useMutation({
     mutationFn:({path,body={}}:{path:string; body?:unknown}) => api('/operations/'+path,{body}),
     onSuccess:() => toast('Ausgeführt'), onError:toastError,
@@ -82,8 +71,10 @@ export function OperationsPage() {
   }
   return <>
     <PageHeader title="Aufgaben und Betrieb" actions={<Link to="/activity">Aktivität ansehen →</Link>}/>
-    <div className="mb-5 flex flex-wrap gap-2">{['Aufgaben','Versand','Zeitplan','KI-Test','Sicherungen'].map(name =>
-      <Button key={name} variant={tab===name?'primary':'secondary'} onClick={() => setTab(name)}>{name}</Button>)}</div>
+    <nav aria-label="Betriebsbereiche" className="mb-5 flex gap-5 overflow-x-auto border-b border-line">
+      {tabs.map(name => <Link key={name} to={'/operations?tab='+name} aria-current={tab===name?'page':undefined}
+        className={'shrink-0 border-b-2 px-1 pb-3 font-medium ' + (tab===name?'border-accent text-accent-text':'border-transparent text-fg-2 hover:text-fg')}>{name}</Link>)}
+    </nav>
     <div className="space-y-5 text-sm">
       {tab==='Aufgaben' && <>
         <Card title="Handlungsbedarf">

@@ -1,4 +1,4 @@
-import { Bot, LogIn } from 'lucide-react';
+import { LogIn } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { Button, ErrorBox, Input } from '../components/ui';
@@ -25,9 +25,7 @@ export function Login({ botName, onLoggedIn }: { botName: string; onLoggedIn: ()
     <div className="flex min-h-full items-center justify-center p-4">
       <form onSubmit={submit} className="w-full max-w-sm rounded-2xl border border-line bg-surface p-7 shadow-card">
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
-          <span className="flex size-12 items-center justify-center rounded-xl bg-accent text-on-accent">
-            <Bot className="size-6" />
-          </span>
+          <img src="/favicon.svg" width="46" height="46" alt="" />
           <div>
             <h1 className="text-lg font-semibold">{botName}</h1>
             <p className="text-[13px] text-fg-3">Admin-Oberfläche</p>

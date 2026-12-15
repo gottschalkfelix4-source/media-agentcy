@@ -5,15 +5,18 @@
  *   npm run build:web && npm run demo        (in one shell)
  *   npm run screenshots                       (in another)
  *
- * Env: DEMO_URL (default http://localhost:8090), DEMO_PASSWORD (default demo), CHROME (browser path).
+ *   npm run screenshots -- --preview    → check search and navigation, write only dist/previews/
+ *
+ * Env: DEMO_URL (default http://127.0.0.1:8090), DEMO_PASSWORD (default demo), CHROME (browser path).
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const BASE = process.env.DEMO_URL ?? 'http://localhost:8090';
-const OUT = path.resolve(import.meta.dirname, '../docs/screenshots');
+const BASE = process.env.DEMO_URL ?? 'http://127.0.0.1:8090';
+const preview = process.argv.includes('--preview');
+const OUT = path.resolve(import.meta.dirname, preview ? '../dist/previews' : '../docs/screenshots');
 const ICON = path.resolve(import.meta.dirname, '../unraid/icon.png');
 const PORT = 9333;
 
@@ -26,8 +29,15 @@ const shots: { name: string; path: string; width: number; height: number; scale?
   { name: 'ticket', path: '/tickets?id=1', width: 1440, height: 900 },
   { name: 'settings', path: '/settings?group=llm', width: 1440, height: 980 },
   { name: 'dashboard-light', path: '/', width: 1440, height: 900, theme: 'light' },
+  { name: 'dashboard-mobile', path: '/', width: 390, height: 844, scale: 2, mobile: true },
   { name: 'mobile', path: '/users/2', width: 390, height: 844, scale: 2, mobile: true },
 ];
+
+if (preview) shots.splice(0, shots.length,
+  { name:'desktop', path:'/', width:1440, height:940, theme:'light', scale:1 },
+  { name:'mobile', path:'/', width:390, height:844, mobile:true, scale:1 },
+  { name:'dark', path:'/', width:1280, height:910, scale:1 },
+);
 
 function findBrowser() {
   const candidates = [
@@ -129,10 +139,43 @@ async function main() {
         const { result } = await cdp.send('Runtime.evaluate', { expression: "document.querySelectorAll('.animate-spin').length" });
         if (i >= 4 && result.value === 0) break;
       }
-      await sleep(700);
+      await sleep(preview ? 100 : 700);
+      if (preview) {
+        const { result } = await cdp.send('Runtime.evaluate', {expression:'document.body.scrollWidth <= innerWidth && document.body.innerText.includes("Nachrichtenverlauf")'});
+        if (!result.value) throw Error('Layout prüfen: ' + s.name);
+      }
       const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(path.join(OUT, `${s.name}.png`), Buffer.from(data, 'base64'));
       console.log(`✓ ${s.name}.png`);
+    }
+
+    if (preview) {
+      const check = async (expression: string) => {
+        for (let i=0; i<30; i++) {
+          const {result} = await cdp.send('Runtime.evaluate', {expression});
+          if (result.value) return;
+          await sleep(100);
+        }
+        throw Error('UI check failed: '+expression);
+      };
+      await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'k', modifiers:2});
+      await check("document.activeElement?.getAttribute('aria-label')==='Suchen'");
+      await cdp.send('Input.insertText', {text:'Severance'});
+      await check("document.querySelector('dialog a')?.innerText.includes('Severance')");
+      await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter'});
+      await check("location.search.includes('Severance') && document.querySelector('tbody')?.rows.length===1");
+      await go(BASE+'/requests?filter=waiting');
+      await check("document.querySelector('tbody')?.rows.length===2");
+      await go(BASE+'/operations?tab=Versand');
+      await check("document.querySelector('main [aria-current]')?.innerText==='Versand'");
+      await cdp.send('Emulation.setDeviceMetricsOverride', {width:360,height:800,deviceScaleFactor:1,mobile:true});
+      for (const route of ['/requests','/tickets','/operations','/users','/settings','/']) {
+        await go(BASE+route);
+        await check("document.querySelector('main h1') && document.body.scrollWidth <= innerWidth");
+      }
+      console.log('Search, filters, tabs and mobile widths OK');
+      cdp.close();
+      return;
     }
 
     // App icon for Unraid: the favicon rendered at 512 px with a transparent background.

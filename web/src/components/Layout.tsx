@@ -1,3 +1,4 @@
+import { QuickSearch } from './QuickSearch';
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
@@ -18,7 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { api, queryClient, type Overview } from '../api';
 import { Link, useLocation } from '../router';
 import { AgentChat } from './AgentChat';
@@ -31,8 +32,8 @@ const NAV = [
   { to: '/tickets', label: 'Tickets', icon: LifeBuoy },
   { to: '/requests', label: 'Anfragen', icon: Inbox },
   { to: '/console', label: 'Admin-Agent', icon: Bot },
-  { to: '/whatsapp', label: 'WhatsApp', icon: Smartphone },
   { to: '/activity', label: 'Aktivität', icon: Activity },
+  { to: '/whatsapp', label: 'WhatsApp', icon: Smartphone },
   { to: '/logs', label: 'Logs', icon: ScrollText },
   { to: '/settings', label: 'Einstellungen', icon: Settings },
 ] as const;
@@ -90,14 +91,14 @@ function ChatPanel({ botName }: { botName: string }) {
         onClick={() => toggle(true)}
         aria-label={`Mit ${botName} chatten`}
         title={`Mit ${botName} chatten`}
-        className="fixed right-5 bottom-5 z-40 flex size-12 items-center justify-center rounded-full bg-accent text-on-accent shadow-lg transition-transform hover:scale-105"
+        className="flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-2.5 text-[13px] font-semibold text-on-accent hover:bg-accent-hover"
       >
-        <MessageCircle className="size-5.5" />
+        <MessageCircle className="size-4" /><span className="hidden lg:inline">Chat öffnen</span>
       </button>
     );
   }
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 flex h-[85vh] flex-col overflow-hidden border border-line bg-surface shadow-2xl sm:inset-x-auto sm:right-5 sm:bottom-5 sm:h-[min(640px,calc(100vh-6rem))] sm:w-[420px] sm:rounded-xl">
+    <div className="fixed inset-x-0 bottom-0 z-40 flex h-[85vh] flex-col overflow-hidden border border-line bg-surface shadow-md sm:inset-x-auto sm:right-5 sm:bottom-5 sm:h-[min(640px,calc(100vh-6rem))] sm:w-[420px] sm:rounded-xl">
       <div className="flex items-center gap-2 border-b border-line px-3 py-2">
         <span className="flex size-7 items-center justify-center rounded-lg bg-accent text-on-accent">
           <Bot className="size-4" />
@@ -122,6 +123,12 @@ export function Layout({ botName, live, children }: { botName: string; live: boo
   const o = overview.data;
 
   useEffect(() => setOpen(false), [path]);
+  useEffect(() => {
+    if (!open) return;
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [open]);
 
   const isActive = (to: string) => (to === '/' ? path === '/' : path === to || path.startsWith(`${to}/`));
   const badge = (to: string) => {
@@ -140,39 +147,41 @@ export function Layout({ botName, live, children }: { botName: string; live: boo
   };
 
   const nav = (
-    <nav className="flex flex-col gap-0.5 p-3">
+    <nav aria-label="Hauptnavigation" className="flex flex-col gap-1 px-3 py-5">
       {NAV.map(({ to, label, icon: Icon }) => {
         const b = badge(to);
         return (
-          <Link
-            key={to}
-            to={to}
-            className={cx(
-              'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors',
-              isActive(to) ? 'bg-accent-soft text-accent-text' : 'text-fg-2 hover:bg-surface-2 hover:text-fg',
-            )}
-          >
-            <Icon className="size-4 shrink-0" />
-            <span className="flex-1">{label}</span>
-            {b && (
-              <span className={cx('rounded-full px-1.5 text-[11px] font-semibold tabular-nums', b.tone === 'danger' ? 'bg-danger text-white' : b.tone === 'warn' ? 'bg-warn text-white' : 'bg-surface-3 text-fg-2')}>
-                {b.n}
-              </span>
-            )}
-          </Link>
+          <Fragment key={to}>
+            {(to === '/users' || to === '/activity') && <div className="nav-divider" />}
+            <Link
+              aria-current={isActive(to) ? 'page' : undefined}
+              onClick={() => setOpen(false)}
+              to={to}
+              className={cx(
+                'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                isActive(to) ? 'font-semibold' : 'text-fg-2 hover:bg-surface-2 hover:text-fg',
+              )}
+            >
+              <Icon className="size-4 shrink-0" />
+              <span className="flex-1">{label}</span>
+              {b && (
+                <span className={cx('rounded px-1.5 text-[11px] font-semibold tabular-nums', b.tone === 'danger' ? 'bg-danger text-white' : b.tone === 'warn' ? 'bg-surface-3 text-fg' : 'bg-surface-3 text-fg-2')}>
+                  {b.n}
+                </span>
+              )}
+            </Link>
+          </Fragment>
         );
       })}
     </nav>
   );
 
   const brand = (
-    <Link to="/" className="flex items-center gap-2.5 px-5 py-4">
-      <span className="flex size-8 items-center justify-center rounded-lg bg-accent text-on-accent">
-        <Bot className="size-4.5" />
-      </span>
+    <Link to="/" className="flex h-17 items-center gap-3 border-b border-line px-5">
+      <img alt="" src="/favicon.svg" width="35" height="35" />
       <span className="min-w-0">
-        <span className="block truncate text-[14px] font-semibold text-fg">{botName}</span>
-        <span className="block text-[11px] text-fg-3">Admin-Oberfläche{o ? ` · v${o.bot.version}` : ''}</span>
+        <span className="block truncate text-base font-semibold tracking-tight text-fg">{botName}</span>
+        <span className="block text-[11px] text-fg-3">Media Agentcy{o ? ` · v${o.bot.version}` : ''}</span>
       </span>
     </Link>
   );
@@ -180,7 +189,7 @@ export function Layout({ botName, live, children }: { botName: string; live: boo
   return (
     <div className="flex min-h-full">
       {/* desktop sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-surface lg:flex">
+      <aside className="rail sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-line lg:flex">
         {brand}
         <div className="flex-1 overflow-y-auto">{nav}</div>
         <div className="border-t border-line p-3">
@@ -192,9 +201,9 @@ export function Layout({ botName, live, children }: { botName: string; live: boo
 
       {/* mobile drawer */}
       {open && (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div className="fixed inset-0 z-50 lg:hidden">
           <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} />
-          <aside className="animate-slide-in absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-line bg-surface">
+          <aside className="rail absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-line bg-surface">
             <div className="flex items-center justify-between pr-3">
               {brand}
               <IconButton label="Menü schließen" onClick={() => setOpen(false)}>
@@ -212,30 +221,32 @@ export function Layout({ botName, live, children }: { botName: string; live: boo
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface/85 px-4 backdrop-blur lg:px-6">
+        <header className="sticky top-0 z-30 flex h-15 items-center gap-2 sm:gap-3 border-b border-line bg-surface px-4 lg:h-17 lg:px-8">
           <IconButton label="Menü" className="lg:hidden" onClick={() => setOpen(true)}>
             <Menu className="size-5" />
           </IconButton>
-          <div className="flex-1" />
+          <span className="min-w-0 flex-1 truncate font-semibold sm:hidden">{botName}</span>
+          <QuickSearch pages={NAV} />
+          <div className="hidden flex-auto sm:block" />
           <Link to="/whatsapp" className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] text-fg-2 hover:bg-surface-2" title="WhatsApp-Verbindung">
             <Dot tone={wa.tone} pulse={o?.bot.whatsapp.state === 'starting'} />
-            <span className="hidden sm:inline">WhatsApp: </span>
+            <span className="hidden sm:inline">WhatsApp</span>
             {wa.label}
           </Link>
           {o && o.busy.length > 0 && (
-            <Link to="/users" className="hidden items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] text-fg-2 hover:bg-surface-2 sm:flex">
+            <Link to="/users?filter=busy" className="hidden items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] text-fg-2 hover:bg-surface-2 sm:flex">
               <Dot tone="accent" pulse /> {o.busy.length} aktiv
             </Link>
           )}
-          <span className="flex items-center gap-1.5 px-2 text-xs text-fg-3" title={live ? 'Live-Updates verbunden' : 'Live-Updates getrennt – Daten werden regelmäßig neu geladen'}>
+          <span className="hidden items-center gap-1.5 px-2 text-xs text-fg-3 md:flex" title={live ? 'Live-Updates verbunden' : 'Live-Updates getrennt – Daten werden regelmäßig neu geladen'}>
             <Dot tone={live ? 'ok' : 'neutral'} />
             <span className="hidden md:inline">{live ? 'Live' : 'Offline'}</span>
           </span>
           <ThemeToggle />
+          {path !== '/console' && <ChatPanel botName={botName} />}
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 lg:px-8">{children}</main>
       </div>
-      {path !== '/console' && <ChatPanel botName={botName} />}
     </div>
   );
 }

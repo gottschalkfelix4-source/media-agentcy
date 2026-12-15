@@ -1,17 +1,20 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Bot, Globe, Inbox, RefreshCw, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, queryClient, type BotRequest } from '../api';
 import { Badge, Button, Card, EmptyState, ErrorBox, Input, Loading, PageHeader, RelTime, Segmented, toast, toastError } from '../components/ui';
-import { Link, useLocation } from '../router';
+import { Link, setQuery, useLocation } from '../router';
 
 type Filter = 'all' | 'waiting' | 'done';
 
 export function RequestsPage() {
   const q = useQuery({ queryKey: ['requests'], queryFn: () => api<BotRequest[]>('/requests') });
-  const [filter, setFilter] = useState<Filter>('all');
   const { query } = useLocation();
-  const [search, setSearch] = useState(query.get('q') ?? '');
+  const requested = query.get('filter');
+  const filter: Filter = requested === 'waiting' || requested === 'done' ? requested : 'all';
+  const term = query.get('q') ?? '';
+  const [search, setSearch] = useState(term);
+  useEffect(() => setSearch(term), [term]);
   const items = useMemo(() => {
     const s = search.trim().toLowerCase();
     return (q.data ?? [])
@@ -50,7 +53,7 @@ export function RequestsPage() {
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Segmented<Filter>
           value={filter}
-          onChange={setFilter}
+          onChange={v=>setQuery({filter:v==='all'?null:v})}
           options={[
             { value: 'all', label: `Alle ${q.data?.length ?? ''}` },
             { value: 'waiting', label: `Wartet ${waiting}` },
@@ -69,7 +72,22 @@ export function RequestsPage() {
         ) : items.length === 0 ? (
           <EmptyState icon={<Inbox className="size-6" />} title="Keine Anfragen" />
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <ul className="divide-y divide-line md:hidden">
+            {items.map(r=><li key={r.id} className="space-y-1 px-4 py-3">
+              <div className="flex items-start justify-between gap-2">
+                {r.tmdb_id ? <a href={'https://www.themoviedb.org/'+r.media_type+'/'+r.tmdb_id} rel="noreferrer" target="_blank" className="break-words font-medium">{r.title}</a>
+                  : <strong>{r.title}</strong>}
+                <span className={'text-xs ' + (r.notified_at ? 'text-ok' : 'text-warn')}>{r.notified_at?'Verfügbar':'Wartet'}</span>
+              </div>
+              <p className="text-xs text-fg-3">{r.media_type==='movie'?'Film':'Serie'} · {r.source==='seerr'?'Jellyseerr':'Ombi'} · {r.via==='web'?'Webseite':'Bot'}</p>
+              <div className="flex items-center justify-between gap-2 text-[13px]">
+                <Link to={'/users/'+r.user_id} className="truncate text-accent-text">{r.user_name ?? '#'+r.user_id}</Link>
+                <RelTime value={r.created_at} className="shrink-0 text-fg-3"/>
+              </div>
+            </li>)}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[600px] text-[13px]">
               <thead className="border-b border-line text-left text-xs text-fg-3">
                 <tr>
@@ -125,6 +143,7 @@ export function RequestsPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
     </>

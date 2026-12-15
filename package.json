@@ -1,6 +1,6 @@
 {
   "name": "media-agentcy",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "WhatsApp AI support agent for Jellyfin/Plex users",
   "type": "module",

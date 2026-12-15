@@ -1,14 +1,14 @@
-import { OperationsSummary } from './Operations';
+import { MessageHistory } from '../components/MessageHistory';
+import { useOperations } from './Operations';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Bot, Clapperboard, Coins, LifeBuoy, MessageSquare, RefreshCw, Users, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ChevronRight, Clapperboard, Film, Inbox, LifeBuoy, MessageSquare, RefreshCw, Tv, Users, UserPlus, Wrench, Clock3, Trash2, CircleCheck } from 'lucide-react';
 import { useState } from 'react';
-import { api, queryClient, type DisruptionState, type Overview } from '../api';
+import { api, queryClient, type BotRequest, type DisruptionState, type Overview } from '../api';
 import { WA_STATE } from '../components/Layout';
 import { ActivityList } from './Activity';
 import {
   Avatar,
   Badge,
-  BarChart,
   Button,
   Card,
   Dot,
@@ -19,14 +19,10 @@ import {
   PageHeader,
   RelTime,
   RuntimeChip,
-  SEVERITY,
   Select,
-  Stat,
-  StatusBadge,
   Textarea,
   fmtDuration,
   fmtNum,
-  fmtRelative,
   fmtTokens,
   parseDate,
   toast,
@@ -140,7 +136,7 @@ function ServicesCard() {
   const refresh = useMutation({
     mutationFn: () => api<Record<string, string>>('/services?refresh=1'),
     onSuccess: (data) => {
-      q.refetch();
+      queryClient.setQueryData(['services'], data);
       const allOk = Object.values(data).every(serviceOk);
       toast(allOk ? 'Alle Dienste erreichbar' : 'Mindestens ein Dienst hat ein Problem', allOk ? 'ok' : 'danger');
     },
@@ -158,20 +154,20 @@ function ServicesCard() {
     >
       {q.isPending ? (
         <Loading />
-      ) : entries.length === 0 ? (
+      ) : q.isError ? <ErrorBox error={q.error} /> : entries.length === 0 ? (
         <EmptyState title="Keine Dienste eingerichtet">
           <Link to="/settings?group=jellyfin" className="text-accent-text underline">
             Jellyfin, Plex, Silo, Seerr & Co. verbinden
           </Link>
         </EmptyState>
       ) : (
-        <ul className="space-y-2">
+        <ul className="space-y-4">
           {entries.map(([name, status]) => (
             <li key={name} className="flex items-center gap-2.5 text-[13px]">
               <Dot tone={serviceOk(status) ? 'ok' : 'danger'} />
               <span className="font-medium">{SERVICE_NAMES[name] ?? name}</span>
               <span className="ml-auto truncate text-xs text-fg-3" title={status}>
-                {serviceOk(status) ? ['erreichbar', serviceVersion(status)].filter(Boolean).join(' · ') : status}
+                {serviceOk(status) ? ['Erreichbar', serviceVersion(status)].filter(Boolean).join(' · ') : status}
               </span>
             </li>
           ))}
@@ -188,7 +184,7 @@ function NowPlayingCard() {
     <Card title={`Läuft gerade${sessions.length ? ` (${sessions.length})` : ''}`} padded={false}>
       {q.isPending ? (
         <Loading />
-      ) : sessions.length === 0 ? (
+      ) : q.isError ? <ErrorBox error={q.error} /> : sessions.length === 0 ? (
         <EmptyState icon={<Clapperboard className="size-6" />} title="Niemand schaut gerade">
           {q.data?.errors.map((e) => (
             <span key={e} className="block text-danger">
@@ -227,22 +223,83 @@ function NowPlayingCard() {
   );
 }
 
+
+function More({to}:{to:string}) {
+  return <Link to={to} className="flex items-center gap-1 text-[13px] font-medium text-accent-text hover:underline">Alle anzeigen <ArrowRight className="size-3.5"/></Link>;
+}
+
+function ActionQueue() {
+  const q = useOperations();
+  if (q.isError) return <ErrorBox error={q.error}/>;
+  if (!q.data) return <Loading/>;
+  const { tasks, deliveries, jobs, audit } = q.data;
+  const failed = deliveries.filter(d=>['retry','failed'].includes(d.status)).length;
+  const errors = jobs.filter(j=>j.history[0]?.ok === false).length;
+  const items = [
+    ...(failed ? [{label:failed+' Versandprobleme',link:'/operations?tab=Versand'}] : []),
+    ...(errors ? [{label:errors+' fehlgeschlagene Aufgaben',link:'/operations?tab=Zeitplan'}] : []),
+    ...tasks.filter(t=>t.link.startsWith('/tickets')),
+    ...tasks.filter(t=>!t.link.startsWith('/tickets')),
+    ...(audit?.count ? [{label:audit.count+' Hinweise zur Mediathek',link:'/operations'}] : []),
+  ];
+  return <Card title={'Offene Aufgaben ('+items.length+')'} actions={<More to="/operations"/>} padded={false}>
+    {!items.length && <div className="flex items-center gap-2 p-5 text-fg-2"><CircleCheck className="size-4 text-ok"/>Alles erledigt</div>}
+    {items.slice(0,5).map(({link,label},i)=>{
+      const [Icon, kind, color] = link.startsWith('/tickets') ? [LifeBuoy,'Eskaliert','text-danger'] as const
+        : link.startsWith('/users') ? [UserPlus,'Freigabe','text-info'] as const
+        : link.startsWith('/requests') ? [Clock3,'Überfällig','text-warn'] as const
+        : link==='/console' ? [Trash2,'Löschfreigabe','text-warn'] as const
+        : [AlertTriangle,'Prüfen','text-danger'] as const;
+      return <Link key={i} to={link} className="flex min-h-13 items-center gap-3 border-b border-line px-5 py-3 last:border-0 hover:bg-surface-2">
+        <Icon className={'size-4 shrink-0 '+color}/>
+        <span className="min-w-0 flex-1 line-clamp-2 font-medium" title={label}>{label.replace(/^(Freischaltung|Überfällig|Löschfreigabe) · /,'')}</span>
+        <span className={'text-xs font-medium '+color}>{kind}</span>
+        <ChevronRight className="size-4 shrink-0 text-fg-3"/>
+      </Link>;
+    })}
+  </Card>;
+}
+
+function Requests() {
+  const q = useQuery({queryKey:['requests'],queryFn:()=>api<BotRequest[]>('/requests')});
+  return <Card title="Letzte Anfragen" actions={<More to="/requests"/>} padded={false}>
+    {q.isPending ? <Loading/> : q.isError ? <ErrorBox error={q.error}/> : !q.data.length ? <EmptyState title="Noch keine Anfragen"/> :
+      q.data.slice(0,4).map(r=>{
+        const Icon = r.media_type==='movie' ? Film : Tv;
+        return <Link key={r.id} to={'/requests?q='+encodeURIComponent(r.title)} className="flex items-center gap-3 border-b border-line px-5 py-3 last:border-0 hover:bg-surface-2">
+          <Icon className="size-4 shrink-0 text-fg-3"/>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium">{r.title}</p>
+            <p className="truncate text-xs text-fg-3">{r.user_name ?? 'Nutzer #'+r.user_id} · <RelTime value={r.created_at}/></p>
+          </div>
+          <span className={'text-xs '+(r.notified_at ? 'text-ok':'text-fg-3')}>{r.notified_at?'Verfügbar':'Offen'}</span>
+        </Link>;
+      })}
+  </Card>;
+}
+
 export function Dashboard() {
   const q = useQuery({ queryKey: ['overview'], queryFn: () => api<Overview>('/overview'), refetchInterval: 60_000 });
   const now = useNow();
-  const poll = useMutation({ mutationFn: () => api('/poll', { body: {} }), onSuccess: () => toast('Benachrichtigungs-Check ausgeführt'), onError: toastError });
-
+  const poll = useMutation({
+    mutationFn: () => api('/poll/availability', { body: {} }),
+    onSuccess: () => toast('Anfragen abgeglichen'),
+    onError: toastError,
+    onSettled: () => Promise.all(['overview','operations','requests'].map(key => queryClient.invalidateQueries({queryKey:[key]}))),
+  });
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorBox error={q.error} />;
   const o = q.data;
   const wa = WA_STATE[o.bot.whatsapp.state] ?? WA_STATE.starting;
-  const usageMonth = o.usage.month.input + o.usage.month.output;
-
-  return (
-    <>
-      <PageHeader title="Übersicht" subtitle={`${o.bot.name} läuft seit ${fmtDuration(now - parseDate(o.bot.startedAt).getTime())}`} />
-
-      <OperationsSummary />
+  const metrics = [
+    {label:'Eingang heute', value:o.messages.today, icon:MessageSquare, to:'/', hint:fmtNum(o.messages.week)+' in 7 Tagen'},
+    {label:'Aktive Nutzer', value:o.users.active, icon:Users, to:'/users?filter=active', hint:o.users.pending+' warten auf Freigabe'},
+    {label:'Offene Tickets', value:o.tickets.active, icon:LifeBuoy, to:'/tickets', hint:(o.tickets.escalated ?? 0)+' eskaliert'},
+    {label:'Offene Anfragen', value:o.requests.pending, icon:Inbox, to:'/requests?filter=waiting', hint:o.requests.week+' neue in 7 Tagen'},
+  ];
+  return <>
+    <PageHeader title="Übersicht" subtitle={new Date(now).toLocaleDateString('de-DE',{ weekday:'long', day:'numeric', month:'long', year:'numeric' })}
+      actions={<Button icon={<RefreshCw className="size-4"/>} loading={poll.isPending} onClick={()=>poll.mutate()}>Anfragen prüfen</Button>} />
       {(o.bot.whatsapp.state !== 'open' || o.bot.adminNumbers === 0) && (
         <div className="mb-5 space-y-2">
           {o.bot.whatsapp.state !== 'open' && (
@@ -262,111 +319,52 @@ export function Dashboard() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Nutzer" value={o.users.active} hint={`${o.users.pending} warten · ${o.users.blocked} gesperrt`} icon={<Users className="size-3.5" />} tone="accent" />
-        <Stat label="Nachrichten heute" value={fmtNum(o.messages.today)} hint={`${fmtNum(o.messages.week)} in 7 Tagen`} icon={<MessageSquare className="size-3.5" />} tone="info" />
-        <Stat
-          label="Offene Tickets"
-          value={o.tickets.active}
-          hint={o.tickets.escalated ? `${o.tickets.escalated} eskaliert` : `${o.tickets.resolved ?? 0} gelöst insgesamt`}
-          icon={<LifeBuoy className="size-3.5" />}
-          tone={o.tickets.escalated ? 'danger' : 'violet'}
-        />
-        <Stat label="Tokens (30 Tage)" value={fmtTokens(usageMonth)} hint={`${fmtNum(o.usage.month.calls)} LLM-Aufrufe · heute ${fmtTokens(o.usage.today.input + o.usage.today.output)}`} icon={<Coins className="size-3.5" />} tone="warn" />
-      </div>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-3">
-        <div className="space-y-5 lg:col-span-2">
-          <Card title="Nachrichten pro Tag">
-            <BarChart
-              days={14}
-              data={o.messages.byDay}
-              series={[
-                { key: 'incoming', label: 'Von Nutzern', color: 'var(--info)' },
-                { key: 'outgoing', label: 'Vom Bot', color: 'var(--accent)' },
-              ]}
-            />
-          </Card>
+    {o.bot.voiceFailure && <Link to={o.bot.voiceFailure.download ? '/whatsapp' : '/settings?group=voice'}
+      className="mb-5 flex items-center gap-3 rounded-lg border border-warn/30 bg-warn-soft px-4 py-3 text-warn">
+      <AlertTriangle className="size-4 shrink-0"/>
+      <span className="flex-1">Letzte Sprachnachricht · {o.bot.voiceFailure.download ? 'Download' : 'Umwandlung'} {o.bot.voiceFailure.timeout ? 'wegen Zeitüberschreitung abgebrochen' : 'fehlgeschlagen'} · <RelTime value={o.bot.voiceFailure.at}/></span>
+      <ChevronRight className="size-4"/>
+    </Link>}
+    <div className="mb-5 grid grid-cols-2 overflow-hidden rounded-xl border border-line bg-surface sm:grid-cols-4">
+      {metrics.map(({label, value, icon:Icon, hint, to})=><Link key={to} to={to} onClick={e=>{
+        if (to === '/') {
+          e.preventDefault();
+          document.getElementById('history')?.scrollIntoView({block:'center'});
+        }
+      }} className="group min-w-0 border-line p-3 sm:p-4 odd:border-r hover:bg-surface-2 max-sm:[&:nth-child(-n+2)]:border-b sm:border-r sm:last:border-0 lg:p-5">
+        <div className="flex items-center gap-2 text-[13px] text-fg-2"><Icon className="size-4 shrink-0 text-fg-3 group-hover:text-accent-text"/>{label}</div>
+        <p className="my-1 text-[30px] font-semibold tracking-tight tabular-nums">{fmtNum(value)}</p>
+        <p className="text-xs text-fg-3">{hint}</p>
+      </Link>)}
+    </div>
 
-          <Card title="Bots gerade aktiv" padded={false}>
-            {o.busy.length === 0 ? (
-              <EmptyState icon={<Bot className="size-6" />} title="Alle Bots im Leerlauf" />
-            ) : (
-              <ul className="divide-y divide-line">
-                {o.busy.map((b) => (
-                  <li key={b.userId}>
-                    <Link to={`/users/${b.userId}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-surface-2">
-                      <Avatar name={b.name} className="size-8 text-xs" />
-                      <span className="flex-1 truncate text-[13px] font-medium">{b.name}</span>
-                      <RuntimeChip runtime={b} />
-                      {b.since && <span className="text-xs text-fg-3 tabular-nums">{fmtDuration(Math.max(0, now - parseDate(b.since).getTime()))}</span>}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-
-          {(o.pendingUsers.length > 0 || o.escalated.length > 0) && (
-            <div className="grid gap-5 md:grid-cols-2">
-              {o.pendingUsers.length > 0 && (
-                <Card title="Warten auf Freigabe" padded={false}>
-                  <ul className="divide-y divide-line">
-                    {o.pendingUsers.map((u) => (
-                      <li key={u.id}>
-                        <Link to={`/users/${u.id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-surface-2">
-                          <Avatar name={u.name ?? u.wa_id} className="size-8 text-xs" />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13px] font-medium">{u.name ?? 'Unbekannt'}</p>
-                            <p className="text-xs text-fg-3">+{u.wa_id}</p>
-                          </div>
-                          <span className="text-xs text-fg-3">{fmtRelative(u.created_at, now)}</span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
-              )}
-              {o.escalated.length > 0 && (
-                <Card title="Eskalierte Tickets" padded={false}>
-                  <ul className="divide-y divide-line">
-                    {o.escalated.map((t) => (
-                      <li key={t.id}>
-                        <Link to={`/tickets?id=${t.id}`} className="block px-4 py-2.5 hover:bg-surface-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-fg-3">#{t.id}</span>
-                            <span className="flex-1 truncate text-[13px] font-medium">{t.title}</span>
-                            <StatusBadge map={SEVERITY} value={t.severity} />
-                          </div>
-                          <p className="mt-0.5 text-xs text-fg-3">
-                            {t.user_name} · {fmtRelative(t.updated_at, now)}
-                          </p>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
-              )}
-            </div>
-          )}
-
-          <Card
-            title="Letzte Aktivität"
-            padded={false}
-            actions={
-              <Link to="/activity" className="text-xs font-medium text-accent-text hover:underline">
-                Alle anzeigen
-              </Link>
-            }
-          >
+    {o.busy.length > 0 && <div className="mb-5 space-y-2">
+      {o.busy.map(b=><Link key={b.userId} to={'/users/'+b.userId} className="flex items-center gap-3 text-sm">
+        <Avatar name={b.name} className="size-7 text-xs"/>{b.name}<RuntimeChip runtime={b}/>
+      </Link>)}
+    </div>}
+    <div className="grid items-start gap-5 min-[1100px]:grid-cols-[minmax(0,1.65fr)_minmax(344px,1fr)]">
+      <div className="contents min-[1100px]:block min-[1100px]:min-w-0 min-[1100px]:space-y-5">
+        <div id="history" className="order-2 min-w-0"><MessageHistory data={o.messages.byDay}/></div>
+        <div className="order-4 min-w-0"><Requests/></div>
+        <div className="order-6 min-w-0">
+          <Card title="Letzte Aktivität" padded={false} actions={<More to="/activity"/>}>
             <ActivityList items={o.activity} compact />
           </Card>
         </div>
-
-        <div className="space-y-5">
+      </div>
+      <div className="contents min-[1100px]:block min-[1100px]:min-w-0 min-[1100px]:space-y-5">
+        <div className="order-1 min-w-0"><ActionQueue/></div>
+        <div className="order-3 min-w-0"><ServicesCard/></div>
+        <div className="order-5 min-w-0"><NowPlayingCard/></div>
+        <div className="order-7 min-w-0"><MaintenanceCard/></div>
+        <div className="order-8 min-w-0">
           <Card title="Bot">
             <KeyValue
               items={[
+                ['Laufzeit', fmtDuration(now - parseDate(o.bot.startedAt).getTime())],
+                ['Tokens (30 Tage)', fmtTokens(o.usage.month.input + o.usage.month.output)],
                 ['Modell', <span className="font-mono text-xs">{o.bot.llm.model || 'automatisch'}</span>],
                 ['Admin-Modell', <span className="font-mono text-xs">{o.bot.llm.adminModel || 'automatisch'}</span>],
                 ['Anbieter', o.bot.llm.provider],
@@ -394,17 +392,10 @@ export function Dashboard() {
                 ],
               ]}
             />
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button size="sm" loading={poll.isPending || o.bot.poller.busy} icon={<RefreshCw className="size-3.5" />} onClick={() => poll.mutate()}>
-                Jetzt auf fertige Medien prüfen
-              </Button>
-            </div>
+
           </Card>
-          <MaintenanceCard />
-          <ServicesCard />
-          <NowPlayingCard />
         </div>
       </div>
-    </>
-  );
+    </div>
+  </>;
 }

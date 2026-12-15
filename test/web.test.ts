@@ -119,6 +119,19 @@ test('state-changing requests must be JSON', async () => {
   assert.equal(res.status, 415);
 });
 
+test('voice warning only covers the latest attempt, successful transcription clears it', async () => {
+  const prior = app.ctx.config.VOICE_ENABLED;
+  app.ctx.config.VOICE_ENABLED = true;
+  try {
+    app.repo.logAction(null,null,'voice_failed',{stage:'transcription',timeout:true});
+    const warning = (await req('GET','/overview')).json.bot.voiceFailure;
+    assert.equal(warning.download,false);
+    assert.equal(warning.timeout,true);
+    app.repo.logAction(null,null,'voice_transcribed',{chars:3});
+    assert.equal((await req('GET','/overview')).json.bot.voiceFailure,undefined);
+  } finally { app.ctx.config.VOICE_ENABLED = prior; }
+});
+
 test('overview works and the admin number became an admin user', async () => {
   const o = await req('GET', '/overview');
   assert.equal(o.status, 200);

@@ -28,7 +28,8 @@ Object.assign(process.env, {
 });
 
 const { createApp } = await import('../src/app.js');
-const { startHttpServer } = await import('../src/server/http.js');
+const { serve } = await import('@hono/node-server');
+const { createHttpApp } = await import('../src/server/http.js');
 const { bus } = await import('../src/events.js');
 
 const app = createApp({
@@ -73,6 +74,17 @@ function chat(userId: number, lines: [role: 'user' | 'assistant' | 'event', text
     backdate('messages', 'created_at', lastId('messages'), ago);
   }
 }
+// Populate old conversations before the current demo period for the history chart.
+for (let day = 14; day >= 4; day--) {
+  const conversations = [3,5,4,7,5,3,6,9,5,4,7][day-4];
+  for (let i=0; i<conversations; i++) {
+    const id = [anna.id, ben.id, clara.id][i%3];
+    const ago = day*D + i*60;
+    chat(id, [['user', 'Was ist neu in der Mediathek?', ago], ['assistant', 'Neu dabei ist Past Lives.', ago-1]]);
+    if (i%3 === 1) chat(id, [['assistant','Deine Anfrage ist jetzt verfügbar.',ago-2]]);
+  }
+}
+
 chat(anna.id, [
   ['user', 'Hi! Kannst du mir *Dune: Part Two* besorgen?', 2 * D + 30],
   ['assistant', 'Klar! Ich habe *Dune: Part Two (2024)* angefragt. Ich sag dir Bescheid, sobald er verfügbar ist. 🎬', 2 * D + 29],
@@ -222,7 +234,8 @@ const whatsapp = {
 
 bus.emitEvent({ type: 'user', userId: anna.id });
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
-startHttpServer({ app, whatsapp: whatsapp as never, version });
+const demo = createHttpApp({ app, whatsapp: whatsapp as never, version });
+serve({fetch: demo.fetch, hostname:'127.0.0.1', port:app.ctx.config.HTTP_PORT});
 
 // Fake Hermes Agent: accepts a hand-off, reports a status after 3 s and "fixed" after 8 s.
 const { createServer } = await import('node:http');

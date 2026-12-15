@@ -276,6 +276,7 @@ export function createApi(deps: ApiDeps) {
     return c.json({
       bot: {
         name: ctx.config.BOT_NAME,
+        voiceFailure: ctx.config.VOICE_ENABLED ? repo.recentVoiceFailure() : undefined,
         version: deps.version,
         startedAt: deps.startedAt.toISOString(),
         llm: { provider: ctx.config.llm.provider, model: ctx.config.llm.model, adminModel: ctx.config.llm.adminModel },
@@ -289,7 +290,7 @@ export function createApi(deps: ApiDeps) {
       messages: {
         today: repo.countSince('messages', 'start of day', "AND role = 'user'"),
         week: repo.countSince('messages', '-7 days', "AND role = 'user'"),
-        byDay: repo.messagesByDay(14),
+        byDay: repo.messagesByDay(30),
       },
       requests: { week: repo.countSince('bot_requests', '-7 days'), total: repo.countSince('bot_requests', '-100 years'), pending: repo.pendingBotRequests().length },
       usage: { today: repo.usageTotals('start of day'), month: repo.usageTotals('-30 days') },
@@ -832,6 +833,12 @@ export function createApi(deps: ApiDeps) {
       ctx.logger.info({ sent, total: users.length }, 'Broadcast abgeschlossen');
     })();
     return c.json({ ok: true, recipients: users.length });
+  });
+
+  api.post('/poll/availability', async (c) => {
+    const ok = await poller.runOnce('availability');
+    if (!ok) throw new HttpError(409, 'Abgleich läuft bereits oder konnte nicht abgeschlossen werden. Bitte Zeitplan prüfen.');
+    return c.json({ ok });
   });
 
   api.post('/poll', async (c) => {

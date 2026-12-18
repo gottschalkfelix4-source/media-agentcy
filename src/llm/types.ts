@@ -54,6 +54,7 @@ export interface LLMProvider {
   readonly name: string;
   complete(req: CompletionRequest): Promise<CompletionResult>;
   /** Model ids for the settings page, if the provider has its own way to list them. */
+  listModelOptions?(): Promise<{ id: string; label: string }[]>;
   listModels?(): Promise<string[]>;
 }
 

@@ -98,18 +98,23 @@ function cookieOptions(c: Context, maxAge: number) {
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
 
 /** Model ids of a provider: its own listing if it has one, else the OpenAI-compatible /models. */
-async function listModels(cfg: Config): Promise<string[]> {
+async function listModels(cfg: Config) {
   const provider = createProvider(cfg);
-  if (provider.listModels) return (await provider.listModels()).sort();
+  if (provider.listModelOptions) {
+    const options = await provider.listModelOptions();
+    return { models: options.map((o) => o.id), labels: Object.fromEntries(options.map((o) => [o.id, o.label])) };
+  }
+  if (provider.listModels) return { models: (await provider.listModels()).sort() };
   const { llm } = cfg;
   const res = await fetch(`${llm.baseUrl}/models`, { headers: llm.apiKey ? { authorization: `Bearer ${llm.apiKey}` } : {}, signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { data?: { id: string; supported_parameters?: string[] }[] };
   // OpenRouter tells which models support tools – only those work for the agent.
-  return (data.data ?? [])
+  const models = (data.data ?? [])
     .filter((m) => !m.supported_parameters || m.supported_parameters.includes('tools'))
     .map((m) => m.id)
     .sort();
+  return { models };
 }
 
 async function testService(target: string, cfg: Config): Promise<string> {
@@ -903,7 +908,7 @@ export function createApi(deps: ApiDeps) {
   const grok = () => grokAuth(ctx.config.llm.grokAuthFile);
   const opencodeGo = () => opencodeGoAuth(ctx.config.llm.opencodeGoAuthFile);
   const providers = new LlmProviders(repo, settings, (kind) =>
-    kind === 'chatgpt' ? gpt().status().connected : kind === 'grok' ? grok().status().connected : opencodeGo().status().connected,
+    kind === 'chatgpt' ? gpt().status().planUsage : kind === 'grok' ? grok().status().connected : opencodeGo().status().connected,
   );
   const providerDraft = z
     .object(Object.fromEntries(VALUE_KEYS.map((k) => [k, z.string().max(4000).nullable().optional()])) as Record<(typeof VALUE_KEYS)[number], z.ZodOptional<z.ZodNullable<z.ZodString>>>)
@@ -967,7 +972,7 @@ export function createApi(deps: ApiDeps) {
   api.post('/llm/providers/:id/models', async (c) => {
     const { values } = await body(c, z.object({ values: providerDraft }));
     try {
-      return c.json({ models: await listModels(previewFor(c.req.param('id'), values).config) });
+      return c.json(await listModels(previewFor(c.req.param('id'), values).config));
     } catch (err) {
       return c.json({ models: [], error: `Modell-Liste nicht abrufbar: ${err instanceof HttpError ? err.message : errText(err)}` });
     }
@@ -989,7 +994,7 @@ export function createApi(deps: ApiDeps) {
     const preview = settings.preview(values);
     if (!preview.ok) return c.json({ models: [], error: preview.error });
     try {
-      return c.json({ models: await listModels(preview.config) });
+      return c.json(await listModels(preview.config));
     } catch (err) {
       return c.json({ models: [], error: `Modell-Liste nicht abrufbar: ${errText(err)}` });
     }

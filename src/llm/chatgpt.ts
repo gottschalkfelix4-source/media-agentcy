@@ -53,11 +53,22 @@ export class ChatGPTProvider implements LLMProvider {
   }
 
   async listModels(): Promise<string[]> {
+    return (await this.listModelOptions()).map(({ id }) => id);
+  }
+
+  async listModelOptions() {
     const res = await this.get('/models');
     if (!res.ok) throw await responseError(res);
-    const data = (await res.json()) as { models?: { slug: string; visibility?: string }[]; data?: { id: string }[] };
-    if (data.models) return data.models.filter((m) => !m.visibility || m.visibility === 'list').map((m) => m.slug);
-    return (data.data ?? []).map((m) => m.id);
+    type Entry = { slug?: string; id?: string; display_name?: string; visibility?: string };
+    const data = (await res.json()) as { models?: Entry[]; data?: Entry[] };
+    // Preserve the account's recommendation order. Only the slug goes to /responses.
+    const options = new Map<string, string>();
+    for (const entry of data.models ?? data.data ?? []) {
+      if (entry?.visibility && entry.visibility !== 'list') continue;
+      const id = (entry?.slug || entry?.id)?.trim();
+      if (id && !options.has(id)) options.set(id, entry.display_name?.trim() || id);
+    }
+    return Array.from(options, ([id, label]) => ({ id, label }));
   }
 
   /** Without a configured model: the account's first listed model (server order = recommended order). */

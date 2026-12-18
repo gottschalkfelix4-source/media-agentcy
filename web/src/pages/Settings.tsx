@@ -61,12 +61,10 @@ function SettingField({
   def,
   draft,
   setDraft,
-  models,
 }: {
   def: SettingDef;
   draft: Draft;
   setDraft: (key: string, v: string | null | undefined) => void;
-  models?: string[];
 }) {
   const edited = def.key in draft;
   const d = draft[def.key];
@@ -133,16 +131,8 @@ function SettingField({
             value={value}
             disabled={disabled}
             placeholder={placeholder}
-            list={models ? `models-${def.key}` : undefined}
             onChange={(e) => set(e.target.value)}
           />
-          {models && (
-            <datalist id={`models-${def.key}`}>
-              {models.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-          )}
         </>
       );
   }

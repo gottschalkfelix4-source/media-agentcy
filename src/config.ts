@@ -148,7 +148,7 @@ const defaultBaseUrl: Record<Env['LLM_PROVIDER'], string | undefined> = {
 /** Used when LLM_MODEL is empty. */
 export const DEFAULT_MODEL: Record<Env['LLM_PROVIDER'], string> = {
   openrouter: 'openai/gpt-4.1-mini',
-  openai: 'openai/gpt-4.1-mini',
+  openai: 'gpt-4.1-mini',
   anthropic: 'claude-opus-5-5',
   chatgpt: '', // first model of the signed-in account
   grok: 'grok-4.7',

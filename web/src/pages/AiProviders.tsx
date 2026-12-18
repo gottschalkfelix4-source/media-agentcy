@@ -12,7 +12,7 @@ import {
   type OpenCodeGoUsage,
   type ProviderKind,
 } from '../api';
-import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Modal, Textarea, Toggle, cx, toast, toastError } from '../components/ui';
+import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Modal, Select, Textarea, Toggle, cx, toast, toastError } from '../components/ui';
 import { setQuery, useLocation } from '../router';
 
 /**
@@ -50,7 +50,7 @@ const KIND: Record<ProviderKind, { subtitle: string; intro: ReactNode; key?: { l
     subtitle: 'Abo-Login',
     intro: 'Dein ChatGPT-Plus/Pro-Abo statt API-Key. Die Nutzung zählt auf dein Abo-Limit.',
     temperature: false,
-    modelPlaceholder: 'leer = erstes Modell des Kontos',
+    modelPlaceholder: 'Erstes Modell des Kontos',
   },
   grok: {
     subtitle: 'Abo-Login',
@@ -175,13 +175,49 @@ const formOf = (p: AiProvider): Form => ({
   LLM_VISION: p.vision ?? '',
 });
 
+type Catalog = { models: string[]; labels?: Record<string, string>; error?: string };
+
+function ModelPicker({ label, value, fallback, catalog, onChange }: {
+  label: string;
+  value: string;
+  fallback: string;
+  catalog?: Catalog;
+  onChange: (id: string) => void;
+}) {
+  const [manual, setManual] = useState(false);
+  const ids = [...new Set(catalog?.models.filter(Boolean))];
+  const missing = value && !ids.includes(value);
+  return (
+    <div className="min-w-0">
+      <Field label={label}>
+        <Select aria-label={label} value={manual ? 'manual' : value ? 'id:' + value : ''}
+          onChange={(e) => {
+            const choice = e.target.value;
+            setManual(choice === 'manual');
+            if (choice !== 'manual') onChange(choice.slice(3));
+          }}>
+          <option value="">{fallback}</option>
+          {missing && <option value={'id:' + value}>{value} (eigene ID)</option>}
+          {ids.map((id) => {
+            const name = catalog?.labels?.[id];
+            return <option key={id} value={'id:' + id}>{name && name !== id ? name + ' · ' + id : id}</option>;
+          })}
+          <option value="manual">Modell-ID eingeben …</option>
+        </Select>
+      </Field>
+      {manual && <Input className="mt-2" aria-label={label + ' – eigene ID'} placeholder="Modell-ID" value={value} onChange={(e) => onChange(e.target.value.trim())} />}
+      {missing && catalog && !catalog.error && <p className="mt-1 text-xs text-warn">Diese ID fehlt in der aktuellen Liste.</p>}
+    </div>
+  );
+}
+
 function ProviderPage({ provider: p, onDirty, onDeleted }: { provider: AiProvider; onDirty: (d: boolean) => void; onDeleted: () => void }) {
   const kind = KIND[p.kind];
   const saved = formOf(p);
   const [form, setForm] = useState<Form>(saved);
   const [key, setKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
-  const [models, setModels] = useState<string[]>();
+  const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   /** Only what differs from the saved state; the key only when typed anew or removed. */
@@ -198,6 +234,7 @@ function ProviderPage({ provider: p, onDirty, onDeleted }: { provider: AiProvide
 
   const afterSave = (res: AiProvidersResponse) => {
     queryClient.setQueryData(['llm-providers'], res);
+    if (key || clearKey || form.LLM_BASE_URL !== saved.LLM_BASE_URL) setRevision((n) => n + 1);
     setKey('');
     setClearKey(false);
     onDirty(false);
@@ -238,26 +275,18 @@ function ProviderPage({ provider: p, onDirty, onDeleted }: { provider: AiProvide
     onSuccess: setResult,
     onError: (err) => setResult({ ok: false, message: err instanceof Error ? err.message : String(err) }),
   });
-  const loadModels = useMutation({
-    mutationFn: () => api<{ models: string[]; error?: string }>(`/llm/providers/${p.id}/models`, { body: { values: patch } }),
-    onSuccess: (r) => {
-      if (r.error) toast(r.error, 'danger');
-      else {
-        setModels(r.models);
-        toast(`${r.models.length} Modelle geladen – tippe ins Modell-Feld`, 'info');
-      }
-    },
-    onError: toastError,
+  // Never put credentials in the query key or send them while the user is typing.
+  const connectionEdited = !!key || clearKey || form.LLM_BASE_URL !== saved.LLM_BASE_URL;
+  const catalog = useQuery({
+    queryKey: ['provider-models', p.id, p.configured, revision],
+    enabled: p.configured && !connectionEdited,
+    queryFn: () => api<Catalog>(`/llm/providers/${p.id}/models`, { body: { values: patch } }),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
   });
-
+  const issue = catalog.error?.message || catalog.data?.error;
   const vision = (form.LLM_VISION || 'true') === 'true';
-  const modelList = models && (
-    <datalist id={`models-${p.id}`}>
-      {models.map((m) => (
-        <option key={m} value={m} />
-      ))}
-    </datalist>
-  );
 
   return (
     <div className="@container min-w-0 space-y-5">
@@ -285,7 +314,7 @@ function ProviderPage({ provider: p, onDirty, onDeleted }: { provider: AiProvide
           )}
           {kind.url && (
             <Field label="Endpoint-URL" help="Mit /v1 am Ende, z. B. http://ollama:11434/v1">
-              <Input type="url" value={form.LLM_BASE_URL} placeholder="http://ollama:11434/v1" onChange={(e) => set('LLM_BASE_URL', e.target.value)} />
+              <Input type="url" value={form.LLM_BASE_URL} placeholder="http://ollama:11434/v1" onChange={(e) => (setRevision((n) => n + 1), set('LLM_BASE_URL', e.target.value))} />
             </Field>
           )}
           {kind.key && (
@@ -294,7 +323,7 @@ function ProviderPage({ provider: p, onDirty, onDeleted }: { provider: AiProvide
               help={kind.key.help}
               aside={
                 p.keySet && !clearKey && !key ? (
-                  <button type="button" className="text-xs text-fg-3 hover:text-danger" onClick={() => (setClearKey(true), onDirty(true))}>
+                  <button type="button" className="text-xs text-fg-3 hover:text-danger" onClick={() => (setRevision((n) => n + 1), setClearKey(true), onDirty(true))}>
                     entfernen
                   </button>
                 ) : undefined
@@ -306,21 +335,27 @@ function ProviderPage({ provider: p, onDirty, onDeleted }: { provider: AiProvide
                 value={key}
                 placeholder={clearKey ? 'wird entfernt' : p.keySet ? `gespeichert ${p.keyHint ?? ''}`.trim() : kind.key.required ? 'nötig' : 'optional'}
                 onChange={(e) => {
+                  setRevision((n) => n + 1);
                   setKey(e.target.value);
                   onDirty(true);
                 }}
               />
             </Field>
           )}
-          <Field label="Modell" help="Muss Tool-Calling können.">
-            <Input value={form.LLM_MODEL} placeholder={kind.modelPlaceholder} list={models ? `models-${p.id}` : undefined} onChange={(e) => set('LLM_MODEL', e.target.value)} />
-            <Button size="sm" variant="ghost" className="mt-1.5 -ml-2" loading={loadModels.isPending} icon={<Download className="size-3.5" />} onClick={() => loadModels.mutate()}>
-              Modelle vom Anbieter laden
+          <ModelPicker label="Modell" value={form.LLM_MODEL} fallback={'Standard · ' + kind.modelPlaceholder}
+            catalog={catalog.data} onChange={(id) => set('LLM_MODEL', id)} />
+          <ModelPicker label="Modell für den Admin-Chat" value={form.LLM_MODEL_ADMIN} fallback="Wie im Bot"
+            catalog={catalog.data} onChange={(id) => set('LLM_MODEL_ADMIN', id)} />
+          <div className="col-span-full -mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="ghost" className="-ml-2" loading={catalog.isFetching} icon={<Download className="size-3.5" />} onClick={() => void catalog.refetch()}>
+              Modelle aktualisieren
             </Button>
-          </Field>
-          <Field label="Modell für den Admin-Chat" help="Optional, z. B. ein stärkeres Modell. Leer = wie oben.">
-            <Input value={form.LLM_MODEL_ADMIN} list={models ? `models-${p.id}` : undefined} onChange={(e) => set('LLM_MODEL_ADMIN', e.target.value)} />
-          </Field>
+            <span role="status" className={cx('text-xs', issue ? 'text-danger' : 'text-fg-3')}>
+              {catalog.isFetching ? 'Lade Modelle …' : issue || (catalog.data
+                ? catalog.data.models.length ? 'Das Modell muss Tool-Calling unterstützen.' : 'Keine Modelle gemeldet. Du kannst eine ID eingeben.'
+                : p.kind === 'chatgpt' ? 'ChatGPT verbinden und Abo-Nutzung aktivieren.' : 'Anbieter einrichten und Modelle laden.')}
+            </span>
+          </div>
           {kind.temperature && (
             <Field label="Temperatur" help="Leer = Standard des Modells.">
               <Input inputMode="decimal" value={form.LLM_TEMPERATURE} placeholder="Standard des Modells" onChange={(e) => set('LLM_TEMPERATURE', e.target.value)} />
@@ -333,7 +368,6 @@ function ProviderPage({ provider: p, onDirty, onDeleted }: { provider: AiProvide
             </div>
           </Field>
         </div>
-        {modelList}
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4">
           <Button variant="primary" disabled={!dirty} loading={save.isPending} icon={<Save className="size-4" />} onClick={() => save.mutate()}>
             Speichern
@@ -395,6 +429,8 @@ function ChatGPTCard() {
     mutationFn: () => api<{ status: ChatGPTStatus; firstPlanSignIn: boolean }>('/chatgpt/callback', { body: { url: callback } }),
     onSuccess: (r) => {
       queryClient.setQueryData(['chatgpt'], r.status);
+      void queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
+      if (r.status.planUsage) void queryClient.invalidateQueries({ queryKey: ['provider-models', 'chatgpt'] });
       setPending(null);
       setCallback('');
       if (r.firstPlanSignIn) setWelcome(true);
@@ -406,6 +442,8 @@ function ChatGPTCard() {
     mutationFn: () => api<{ revoked: boolean; status: ChatGPTStatus }>('/chatgpt/logout', { body: {} }),
     onSuccess: (r) => {
       queryClient.setQueryData(['chatgpt'], r.status);
+      void queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
+      if (r.status.planUsage) void queryClient.invalidateQueries({ queryKey: ['provider-models', 'chatgpt'] });
       toast(r.revoked ? 'ChatGPT getrennt' : 'Lokal getrennt – der Widerruf bei OpenAI wurde nicht bestätigt. In ChatGPT unter Einstellungen → Apps trennen.', r.revoked ? 'ok' : 'info');
     },
     onError: toastError,

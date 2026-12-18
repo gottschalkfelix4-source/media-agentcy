@@ -310,3 +310,24 @@ test('provider: model list from /v1/models, without a configured model the first
   assert.equal(calls[0].url, 'https://api.openai.com/v1/models');
   assert.equal(calls[1].body.model, 'gpt-a');
 });
+
+test('account catalog preserves display names and order, inference uses the selected slug', async () => {
+  const { llm, calls } = providerWith([
+    json({ models: [
+      { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2 Sol', visibility: 'list' },
+      { slug: 'private', visibility: 'hide' },
+      { slug: 'gpt-6.1-terra', display_name: 'GPT-6.1 Terra', visibility: 'list' },
+      { slug: 'gpt-6.1-terra' },
+    ] }),
+    sse([{ type: 'response.completed', response: {} }]),
+    json({ data: [{ id: 'alternate' }] }),
+  ]);
+  const options = await llm.listModelOptions();
+  assert.deepEqual(options, [
+    { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+    { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
+  ]);
+  await llm.complete({ model: options[1].id, messages: [{ role: 'user', content: 'x' }] });
+  assert.equal(calls[1].body.model, 'gpt-6.1-terra');
+  assert.deepEqual(await llm.listModels(), ['alternate']);
+});

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { reports, solutions } from '../notifier/support.js';
 import { infraReport } from '../notifier/infra.js';
+import { sshReport } from './ssh.js';
 import { setup, viewing, subtitles, suggestions, languages } from './companion.js';
 import type { User } from '../db/repo.js';
 import { pingAll } from '../integrations/index.js';
@@ -473,6 +474,7 @@ const serverActivity = defineTool({
 
 export const adminTools: Tool[] = [
   infraReport,
+  sshReport,
   reports, solutions, setup, viewing, subtitles, suggestions, languages,
   createJellyfinAccount,
   createSiloAccountAdmin,

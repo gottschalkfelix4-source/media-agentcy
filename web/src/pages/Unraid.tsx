@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api, queryClient } from '../api';
 import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Toggle, toast, toastError } from '../components/ui';
 import { Link } from '../router';
+import { SshConnection } from './Ssh';
 
 type Target = { id:string; name:string };
 type Row = Target & { state:string; status:string; own:boolean };
@@ -19,6 +20,7 @@ export function UnraidConnection() {
   if (!q.data) return <Loading/>;
   return <>
     <ConnectionForm key={q.data.url} connection={q.data}/>
+    <SshConnection/>
     {q.data.url && <ContainerList connection={q.data} edit/>}
   </>;
 }
@@ -48,8 +50,8 @@ function ConnectionForm({connection}:{connection:Connection}) {
   });
   const ready = url.trim() && (secret.trim() || connection.url && url.trim()===connection.url);
   const busy = connect.isPending || disconnect.isPending;
-  return <Card title="Unraid & Docker" actions={<Link to={operations}>Zum Betrieb →</Link>}>
-    <p className="mb-4 text-sm text-fg-2">Verbinde den Bot mit der Unraid-Weboberfläche. SSH und Docker-Socket werden dafür nicht benötigt.</p>
+  return <Card title="Unraid-API" actions={<Link to={operations}>Zum Betrieb →</Link>}>
+    <p className="mb-4 text-sm text-fg-2">Container anzeigen und freigegebene Dienste manuell neu starten. Den SSH-Zugang für Diagnosen kannst du unten separat einrichten.</p>
     <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
       <Field label="Unraid-Server" help="Webadresse mit Port, optional mit /graphql">
         <Input type="url" autoComplete="off" placeholder="https://tower.example.com" value={url}

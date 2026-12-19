@@ -47,6 +47,8 @@ Unter **Aufgaben** findest du offene Freigaben, überfällige Anfragen, Versandp
 
 Die **Unraid-API** richtest du unter **Einstellungen → Unraid & Docker** ein. Mit Serveradresse und API-Schlüssel kannst du Container unter **Aufgaben und Betrieb → Unraid** anzeigen und nach individueller Freigabe manuell neu starten. [Verbindung und Rechte einrichten](unraid/monitor.md)
 
+Unter **Einstellungen → Unraid & Docker → SSH-Zugang** kannst du den Bot unabhängig davon per Passwort oder privatem Schlüssel mit einem Linux-Host verbinden. Danach stehen im Admin-Chat und in der Weboberfläche lesende Diagnosen für Systemlast, Docker, Syslog und Containerlogs bereit. [SSH einrichten und Hostschlüssel prüfen](unraid/monitor.md#ssh-zugang)
+
 ## Persönlicher Streaming-Assistent
 
 Im privaten WhatsApp-Chat zeigt `/hilfe` die wichtigsten Befehle. Die folgenden Aktionen benötigen keinen KI-Aufruf.

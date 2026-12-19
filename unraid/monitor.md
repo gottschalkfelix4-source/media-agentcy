@@ -1,5 +1,24 @@
 # Unraid und Docker
 
+## SSH-Zugang
+
+SSH, die Unraid-API und der lokale Host-Monitor können unabhängig voneinander genutzt werden. Der SSH-Zugang ist für einen Linux-Host vorgesehen. Der Bot braucht Netzwerkzugriff auf dessen SSH-Port.
+
+1. Öffne **Einstellungen → Unraid & Docker → SSH-Zugang** über eine vertrauenswürdige HTTPS-Verbindung. Der SSH-Tunnel beginnt erst am Bot. Bei HTTP werden Zugangsdaten vom Browser zum Bot im Klartext übertragen.
+2. Gib IP oder DNS-Namen ohne Protokoll, Port (üblicherweise 22) und Benutzer ein. Wähle **Fingerabdruck abrufen**. Dieser Schritt sendet keine Anmeldedaten.
+3. Vergleiche den SHA256-Fingerabdruck mit der Ausgabe des folgenden Befehls direkt am Server. Bestätige nur eine Übereinstimmung. Bei einem geänderten Hostschlüssel verweigert der Bot die Anmeldung, bis du ihn erneut geprüft hast.
+
+```sh
+for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done
+```
+
+4. Wähle Passwort oder eine private OpenSSH- oder PEM-Schlüsseldatei, bei Bedarf mit Passphrase. Verwende möglichst einen eigenen, eingeschränkten SSH-Zugang. Der Bot benötigt für den Verbindungstest `hostname`, `/proc/uptime`, `/proc/loadavg` und `/proc/meminfo`. Systemlogs brauchen Leserechte auf `/var/log/syslog`, Docker-Diagnosen Zugriff auf `docker ps` und `docker logs`. Beschränke die Berechtigungen auch serverseitig. Ein vollwertiger Docker-Zugang erlaubt weitreichende Änderungen am Host.
+5. **SSH testen** prüft Linux-Systemwerte ohne Speicherung. **Prüfen und speichern** aktiviert den Zugang für Web-Admins und den Admin-Chat. Prüfe Docker und Syslog separat. Änderungen am Host, Port, Benutzer, Schlüsseltyp oder Fingerabdruck erfordern eine erneute Eingabe der Zugangsdaten.
+
+Im Admin-Chat kannst du beispielsweise fragen „Prüfe per SSH die letzten Fehler von Jellyfin und das Syslog“. Der Bot liest auf Anfrage maximal 300 Syslog-Zeilen oder 300 Docker-Logzeilen aus den letzten 15 Minuten. Er übergibt nur Trefferzahlen je Fehlerart an den Chat. Treffer können sich überschneiden. Der Docker-Überblick zeigt bis zu 80 Container. SSH führt ausschließlich die eingebauten Leseabfragen aus. Freie Shell-Befehle, Neustarts und Änderungen am System sind darüber ausgeschlossen.
+
+Die Zugangsdaten werden verschlüsselt in SQLite gespeichert. Der Schlüssel liegt separat in `DATA_DIR/ssh.key`. Schütze das gesamte Datenverzeichnis und dessen Sicherungen. Für eine Wiederherstellung aus einem Datenbank-Backup benötigst du die passende Schlüsseldatei oder musst den Zugang neu eingeben. **SSH entfernen** löscht den aktiven Eintrag. Widerrufe den Zugang bei Bedarf auch auf dem Host.
+
 ## Direkte API-Verbindung
 
 Für die Containerliste und manuelle Neustarts reicht die Unraid-API. Der lokale Monitor ergänzt Messwerte, Logauswertung und automatische Reparaturen. Beide Verbindungen können getrennt betrieben werden.

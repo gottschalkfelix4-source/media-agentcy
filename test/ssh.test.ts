@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import ssh2 from 'ssh2';
+import { sshReport } from '../src/agent/ssh.js';
+import { executeTool, type ToolContext } from '../src/agent/tool.js';
+
+test('SSH verifies identity before login, keeps secrets private and exposes only fixed diagnostics', async t=>{
+  const dir = mkdtempSync(join(tmpdir(),'ma-ssh-'));
+  Object.assign(process.env,{DATA_DIR:dir,WEB_PASSWORD:'test-login',LLM_PROVIDER:'custom',LLM_BASE_URL:'http://unused',LOG_LEVEL:'silent'});
+  const {createApp} = await import('../src/app.js');
+  const {createHttpApp} = await import('../src/server/http.js');
+  const app = createApp({async sendText(){}});
+  const web = createHttpApp({app,version:'test'});
+
+  const {Server,utils} = ssh2;
+  const { private:privateKey } = utils.generateKeyPairSync('ed25519');
+  const secret = 'pass-1234-never-return';
+  const actions:string[] = [];
+  let authCount = 0;
+  const server = new Server({hostKeys:[utils.generateKeyPairSync('ed25519').private]}, client=>{
+    client.on('error',()=>{});
+    client.on('authentication',ctx=>{
+      authCount++;
+      if (ctx.username==='tester' && ((ctx.method==='password' && ctx.password===secret) || ctx.method==='publickey')) ctx.accept();
+      else ctx.reject();
+    });
+    client.on('ready',()=>client.on('session',accept=>{
+      accept().on('exec',(open,_,info)=>{
+        actions.push(info.command);
+        const channel = open();
+        if (info.command.startsWith('hostname')) channel.write('tower\n123.45 10\n1.2 0 0\nMemTotal: 100 kB\nMemAvailable: 70 kB\n');
+        else if (info.command.startsWith('docker ps')) channel.write('Silo running\nJellyfin exited\n');
+        else channel.write('error EACCES token='+secret+'\nout of memory\n');
+        channel.exit(0);
+        channel.end();
+      });
+    }));
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const address = {host:'127.0.0.1',port:(server.address() as {port:number}).port};
+  assert.equal((await web.request('/api/ssh')).status,401);
+  assert.equal((await web.request('/api/ssh/fingerprint',{method:'POST'})).status,401);
+  const login = await web.request('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'test-login'})});
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  const req = async (path='',data?:unknown) => {
+    const res = await web.request('/api/ssh'+path,{method:data?'POST':'GET',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(data)});
+    const json = await res.json() as any;
+    assert.ok(!JSON.stringify(json).includes(secret));
+    return {status:res.status,json};
+  };
+  const lookup = await req('/fingerprint',address);
+  assert.equal(lookup.status,200,JSON.stringify(lookup.json));
+  const {fingerprint} = lookup.json;
+  assert.match(fingerprint,/^SHA256:/);
+  const config = {...address,fingerprint,method:'password',username:'tester',revision:'',secret,save:false};
+  const mismatch = await req('/connect',{...config,fingerprint:'SHA256:'+'x'.repeat(43)});
+  assert.match(mismatch.json.error,/Hostschlüssel/);
+  assert.equal(authCount,0);
+  assert.equal((await req('/connect',{...config,secret:'wrong'})).status,502);
+  const probe = await req('/connect',config);
+  assert.equal(probe.status,200,JSON.stringify(probe.json));
+  assert.equal(probe.json.result.ramPercent,30);
+  assert.deepEqual((await req()).json,{revision:''});
+  const saved = await req('/connect',{...config,save:true});
+  assert.equal(saved.status,200);
+  const revision = saved.json.connection.revision;
+  assert.ok(revision);
+  assert.ok(!app.repo.getKv('ssh:connection')!.includes(secret));
+  assert.equal((await req()).json.secret,undefined);
+  assert.equal((await req('/connect',{...config,revision,username:'other',secret:''})).status,502);
+  assert.equal((await req('/connect',{...config,revision,secret:''})).status,200);
+  assert.equal((await req('/diagnose',{type:'docker'})).json.total,2);
+  assert.equal((await req('/diagnose',{type:'syslog'})).json.matches.memory,1);
+  const before = actions.length;
+  assert.equal((await req('/diagnose',{type:'logs',container:'foo; echo hello'})).status,400);
+  assert.equal((await req('/diagnose',{type:'host',command:'id'})).status,400);
+  const tool = (isAdmin:boolean)=>executeTool([sshReport],'ssh_diagnose',JSON.stringify({type:'logs',container:'Silo'}),{...app.ctx,isAdmin,turn:{}} as ToolContext);
+  assert.match(await tool(false),/Nur Admins/);
+  assert.equal(actions.length,before);
+  const result = await tool(true);
+  assert.equal(JSON.parse(result).matches.permissions,1);
+  assert.ok(!result.includes(secret));
+  assert.equal(actions.at(-1),"docker logs --since 15m --tail 300 'Silo' 2>&1");
+  const changed = await req('/connect',{...config,revision,secret:privateKey,method:'key',save:true});
+  assert.equal(changed.status,200,JSON.stringify(changed.json));
+  assert.ok(!app.repo.getKv('ssh:connection')!.includes('PRIVATE KEY'));
+  assert.equal((await req('/disconnect',{revision})).status,409);
+  assert.equal((await req('/disconnect',{revision:changed.json.connection.revision})).status,200);
+  assert.match(await tool(true),/nicht eingerichtet/);
+});

@@ -27,7 +27,8 @@ interface JfItem {
   DateCreated?: string;
   MediaSources?: { Path?: string; Container?: string; Size?: number; Bitrate?: number; MediaStreams?: JfMediaStream[] }[];
   MediaStreams?: JfMediaStream[];
-  UserData?: { Played?: boolean; PlayCount?: number; LastPlayedDate?: string };
+  RunTimeTicks?: number;
+  UserData?: { Played?: boolean; PlayCount?: number; LastPlayedDate?: string; PlaybackPositionTicks?: number };
 }
 
 /** How much of a title one user has seen. total = 0: nothing to watch yet / unknown. */
@@ -71,15 +72,45 @@ export class JellyfinClient {
     return info;
   }
 
-  async search(term: string, types = 'Movie,Series,Episode', limit = 8) {
+  async search(term: string, types = 'Movie,Series,Episode', limit = 8, userId?: string) {
     const res = await this.api.get<{ Items: JfItem[] }>('/Items', {
       searchTerm: term,
+      userId,
       Recursive: true,
       IncludeItemTypes: types,
       Limit: limit,
       Fields: 'Path,ProviderIds,DateCreated,MediaSources',
     });
-    return res.Items.map((it) => summarizeItem(it));
+    return res.Items.map((it) => ({ ...summarizeItem(it), link: this.link(it.Id) }));
+  }
+
+  link(id: string) {
+    return this.publicUrl && this.publicUrl.replace(/\/+$/, '') + '/web/#/details?id=' + encodeURIComponent(id);
+  }
+
+  async history(userId: string, resume: boolean) {
+    const { Items } = await this.api.get<{ Items: JfItem[] }>('/Items', {
+      userId, Recursive: true, IncludeItemTypes: 'Movie,Episode', Fields: 'Genres', EnableUserData: true,
+      SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: resume ? 40 : 500,
+      ...(resume ? { IsResumable: true } : { IsPlayed: true }),
+    });
+    return Items.map(i => ({
+      title: summarizeItem(i).name, series: i.SeriesName, genres: i.Genres ?? [], date: i.UserData?.LastPlayedDate,
+      minutes: Math.round((i.RunTimeTicks ?? 0) / 600000000), position: Math.floor((i.UserData?.PlaybackPositionTicks ?? 0) / 600000000),
+      link: this.link(i.Id),
+    }));
+  }
+
+  async devices(userId: string) {
+    const { Items } = await this.api.get<{ Items: { Id: string; Name: string; AppName?: string; LastUserId?: string }[] }>('/Devices');
+    const norm = (id?: string) => id?.replaceAll('-', '').toLowerCase();
+    const foreign = new Set(Items.filter(d => norm(d.LastUserId) !== norm(userId)).map(d => d.Id));
+    const own = new Map(Items.filter(d => d.Id && !foreign.has(d.Id)).map(d => [d.Id,d]));
+    return [...own.values()].map(d => ({ id: d.Id, label: [d.Name, d.AppName].filter(Boolean).join(' · ') }));
+  }
+
+  async logout(id: string) {
+    await this.api.delete('/Devices', { id });
   }
 
   async suggestions(userId: string, history: boolean) {
@@ -180,6 +211,20 @@ export class JellyfinClient {
     }));
   }
 
+  async canResetPassword(id: string, name: string) {
+    const u = await this.api.get<{ Id: string; Name: string; Policy?: { IsAdministrator: boolean; IsDisabled: boolean } }>(
+      '/Users/' + seg(id),
+    );
+    return u.Id.replaceAll('-', '').toLowerCase() === id.replaceAll('-', '').toLowerCase()
+      && u.Name.toLowerCase() === name.toLowerCase()
+      && u.Policy?.IsAdministrator === false && u.Policy.IsDisabled === false;
+  }
+
+  async setPassword(id: string, password: string) {
+    // ResetPassword=true would clear the password instead of setting NewPw.
+    await this.api.post('/Users/Password', { NewPw: password, ResetPassword: false }, { userId: seg(id) });
+  }
+
   /** New local user; libraries follow the server's default policy for new users. */
   async createUser(name: string, password: string) {
     const u = await this.api.post<{ Id: string; Name: string }>('/Users/New', { Name: name, Password: password });
@@ -194,9 +239,9 @@ export class JellyfinClient {
         Client?: string;
         DeviceName?: string;
         LastActivityDate?: string;
-        NowPlayingItem?: { Name: string; SeriesName?: string };
+        NowPlayingItem?: { Name: string; SeriesName?: string; MediaStreams?: JfMediaStream[]; Bitrate?: number };
         PlayState?: { PlayMethod?: string; IsPaused?: boolean };
-        TranscodingInfo?: { TranscodeReasons?: string[]; VideoCodec?: string; AudioCodec?: string; IsVideoDirect?: boolean };
+        TranscodingInfo?: { Bitrate?: number; TranscodeReasons?: string[]; VideoCodec?: string; AudioCodec?: string; IsVideoDirect?: boolean };
       }[]
     >('/Sessions', { activeWithinSeconds: 1800 });
     return sessions
@@ -208,6 +253,10 @@ export class JellyfinClient {
         lastActivity: s.LastActivityDate,
         nowPlaying: s.NowPlayingItem ? [s.NowPlayingItem.SeriesName, s.NowPlayingItem.Name].filter(Boolean).join(' - ') : undefined,
         playMethod: s.PlayState?.PlayMethod,
+        paused: s.PlayState?.IsPaused,
+        bitrateBps: s.TranscodingInfo?.Bitrate ?? s.NowPlayingItem?.Bitrate,
+        video: s.TranscodingInfo?.VideoCodec ?? s.NowPlayingItem?.MediaStreams?.find(m => m.Type === 'Video')?.Codec,
+        audio: s.TranscodingInfo?.AudioCodec ?? s.NowPlayingItem?.MediaStreams?.find(m => m.Type === 'Audio')?.Codec,
         transcodeReasons: s.TranscodingInfo?.TranscodeReasons,
       }));
   }

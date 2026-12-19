@@ -39,11 +39,46 @@ Unter **Aufgaben** findest du offene Freigaben, überfällige Anfragen, Versandp
 | 🛡️ **Missbrauchsschutz** | Der Bot bleibt beim Thema Mediaserver. Hausaufgaben, Texte, Code und Co. lehnt er ab, nach 3 Versuchen pausiert er für die Person bis zu 24 h und sagt dir Bescheid. Dazu Tageslimits für Nachrichten und Tokens und eine Längenbegrenzung für eingefügte Texte |
 | 🛠️ **Problemmeldungen** | Ticket → Diagnose über Radarr/Sonarr/Jellyfin/Plex/Silo → kleine Fehler selbst beheben (Datei ersetzen, fehlende Folgen suchen, Rescan, Metadaten) → Nutzer informieren, wenn die neue Datei da ist |
 | 🚨 **Eskalation** | Größere Probleme gehen per WhatsApp an dich. Du sprichst im selben Chat mit dem Agenten, er richtet den Nutzern deine Antworten aus |
-| 🤖 **Hermes Agent** | Ernste Probleme („Streaming geht nicht mehr“) und erkannte Ausfälle gibt der Bot an deinen [Hermes Agent](https://hermes-agent.nousresearch.com) weiter. Hermes sucht die Ursache, repariert und meldet sich zurück. Der Bot sagt dem Nutzer Bescheid, du bekommst jeden Zwischenstand per WhatsApp |
+| **Unraid und Docker** | Host-Auslastung, Datenträger, Fehleranalyse und Dienstprüfung. Neustarts nur mit Host-Freigabe. [Einrichtung](unraid/monitor.md) |
 | 🧠 **Gedächtnis pro Nutzer** | Fakten (Geräte, Vorlieben …), laufende Zusammenfassung früherer Gespräche, Ticket- und Anfrageverlauf |
 | 👥 **Nutzer-Import** | Konten aus Jellyfin, Plex, Silo und Jellyseerr auf einen Blick, zusammengeführt pro Person. WhatsApp-Nummer eintragen, importieren, fertig verknüpft |
 | 🖥️ **Web-Oberfläche** | Nutzer freischalten, Chats mitlesen und übernehmen, Tickets, Token-Verbrauch, alle Einstellungen live, am Handy und am Desktop |
 | 🔌 **KI frei wählbar** | OpenRouter, OpenAI, Anthropic Claude, dein ChatGPT-, Grok- oder OpenCode-Go-Abo oder jeder OpenAI-kompatible Endpoint (Ollama, LM Studio, LiteLLM …) |
+
+## Persönlicher Streaming-Assistent
+
+Im privaten WhatsApp-Chat zeigt `/hilfe` die wichtigsten Befehle. Die folgenden Aktionen benötigen keinen KI-Aufruf.
+
+| Nachricht | Ergebnis |
+|---|---|
+| `/zugang` | Eigene verknüpfte Benutzernamen und öffentliche Serveradressen |
+| `/passwort` | Dienst wählen und den Reset bestätigen |
+| `/geräte jellyfin` oder `/geräte silo` | Geräte bzw. Anmeldungen anzeigen. Mit `/abmelden 1` oder `/abmelden alle` auswählen und die Bestätigungszeile innerhalb von fünf Minuten senden. Jellyfin beendet alle Sitzungen der jeweiligen Geräte-ID, was auch gemeinsam genutzte Geräte betrifft. Silo verwaltet Anmeldungen des gesamten Kontos, einschließlich der Haushaltsprofile. |
+| `/ruhe 22-8`, `/ruhe aus` | Automatische Benachrichtigungen in der Versandwarteschlange bis zum Ende der Ruhezeit zurückstellen. Serverzeit, nur volle Stunden. Direkte Antworten und feste Admin-Nachrichten bleiben möglich. |
+| `/sehzeit an`, `/sehzeit aus` | Ab Zustimmung alle zehn Minuten auf aktive Jellyfin-Wiedergabe prüfen. Bis zu zwölf Monatssummen speichern. Ausschalten löscht die Werte. Kurze Sitzungen können fehlen. |
+| `/filmabend neu Action,Drama` | Zwei Stunden gültige Gruppe für bis zu acht Personen starten. Andere senden `/filmabend CODE Komödie,Krimi` mit eigenen Genres. Mit `/filmabend CODE` abfragen und mit `/filmabend aus` austreten. Nur die Schnittmenge der jeweiligen 80 Jellyfin-Vorschläge mit TMDB-ID wird bewertet. |
+| `/gelöst 42` oder `/offen 42` | Eigenes gelöstes Ticket abschließen oder erneut öffnen und Admin benachrichtigen |
+| `/einladen` | Nur für Admins. Erzeugt eine einmalige Einladung für 60 Minuten. Der Empfänger sendet die Zeile mit `/beitreten` an den Bot. Der Code schaltet den Bot-Zugang frei, auch bei unbekannten Nummern. Nur an die gewünschte Person weitergeben. Gesperrte Nutzer bleiben gesperrt. `ONBOARD_JELLYFIN` und `ONBOARD_SILO` steuern die Kontoerstellung. |
+
+### Fragen im Chat
+
+- „Wie richte ich meinen Fire TV ein?“ Der Bot führt durch die Einrichtung. Bei Fehlern hilft ein Screenshot ohne private Daten. Dafür muss das gewählte Modell Bilder verarbeiten können und `LLM_VISION` aktiviert sein.
+- „Mein Film ruckelt“ prüft laufende Sitzungen und die verfügbaren technischen Daten. Bei ähnlichen Problemen kann der Bot eigene bestätigte Ticketlösungen und anonymisierte Häufigkeiten erfolgreicher Reparaturen abrufen.
+- „Wo war ich stehen geblieben?“ und „Was habe ich im November gesehen?“ nutzen Jellyfin. Der Rückblick berücksichtigt bis zu 500 zuletzt gesehene Einträge nach letztem Wiedergabedatum in UTC. Die summierte Laufzeit und eine optional geschätzte aktive Sehzeit sind getrennte Werte.
+- „Setz die Serie auf meine Merkliste“ nutzt Seerr für Filme und Staffeln, Sonarr für neu importierte Folgen mit passender TMDB-ID. Ein Import kann vor dem Bibliotheksscan liegen. „Was erscheint demnächst?“ prüft bis zu 40 Merklisteinträge und nennt die nächsten 30 Termine. „Was ist ähnlich?“ sucht weitere Vorschläge über Seerr. Für Bestellungen gilt die bestehende Titelbestätigung.
+- „Wo kann ich den Film ansehen?“ sucht in den Bibliotheken. Jellyfin benötigt `JELLYFIN_PUBLIC_URL` für Titellinks. Plex öffnet Plex Web. Für Silo optional den öffentlichen Titellink aus dem eigenen Webplayer mit `{id}` als Platzhalter in `SILO_ITEM_URL` eintragen. Ohne Vorlage nennt der Bot die öffentliche Serveradresse. Keine Tokens in Links eintragen.
+- „Gibt es deutschen Ton?“ prüft verfügbare Sprachdaten. Die alternative Suche erfolgt über Radarr oder Sonarr mit den eingerichteten Profilen. Eine bestimmte Sprache ist dadurch nicht garantiert. „Suche deutsche Untertitel“ benötigt `BAZARR_URL` und `BAZARR_API_KEY` sowie eine in Radarr oder Sonarr zugeordnete Datei. Bazarr übernimmt Suche und Download. Der Bot bestätigt den Suchauftrag.
+
+### Betrieb und Datenschutz
+
+Der Admin kann im Chat nach inaktiven Jellyfin- und Silo-Konten, Speicherplatz, Qualitätsprüfung und Tagesbericht fragen. Standard für Inaktivität sind 90 Tage seit bekannter Kontoaktivität. Die Speicherübersicht enthält die zwölf größten Einträge und mögliche Dubletten. Bei bis zu 30 aktiven Jellyfin-Konten prüft sie zusätzlich auf Filme ohne bekannte Wiedergabe. Die Prüfung umfasst keine Wiedergaben anderer Dienste. Die neuen Berichte löschen keine Dateien und sperren keine Nutzer.
+
+Im Bereich Benachrichtigungen sind die folgenden Einstellungen verfügbar.
+
+- `MORNING_HOUR=8` sendet den Tagesbericht mit Status, offenen Tickets, Downloads und letzter Speicherprüfung in der eingestellten Serverstunde. `-1` deaktiviert ihn.
+- `SUPPORT_FOLLOWUP=true` fragt bei gelösten Tickets nach sechs Stunden einmal nach. Offene Meldungen von mindestens zwei Nutzern zum gleichen Thema innerhalb von zwei Stunden lösen einen Admin-Hinweis aus.
+- `PLAYBACK_REVIEW=true` prüft alle zehn Minuten. Drei parallele Streams oder fünf unterschiedliche Gerätenamen pro Konto und Dienst innerhalb von 24 Stunden lösen einen Prüfhinweis aus. Der Bot hält dafür Kontonamen und gekürzte Hashes der Gerätenamen vor. Zwei gemeldete Jellyfin-Wiedergabefehler innerhalb einer Stunde lösen ein Hilfsangebot aus. Die Auswertung hängt von den verfügbaren Serverprotokollen ab.
+- Die Medienprüfung untersucht auch Sonarr-Folgendateien in Gruppen von vier Serien. Für kurze Dekodierproben der ersten fünf Dateien je Serie sind ein korrekt eingebundenes `MEDIA_CHECK_ROOT` und FFmpeg erforderlich.
 
 ## Screenshots
 
@@ -151,50 +186,6 @@ Ohne Webhook prüft der Bot alle 5 Minuten, ob Anfragen fertig sind. Mit Webhook
 
 Jellyseerr → *Einstellungen → Benachrichtigungen → Webhook* → URL `http://<unraid-ip>:8085/webhook/seerr` (mit `?token=…`, falls ein HTTP-Token gesetzt ist), Ereignis *Medien verfügbar*.
 
-### Optional: Hermes Agent
-
-Ernste Probleme kann der Bot an deinen [Hermes Agent](https://hermes-agent.nousresearch.com) übergeben:
-
-```
-Nutzer: „TV geht gar nicht mehr“ → Bot: Ticket, Diagnose, Eskalation (Schwere „hoch“)
-   ├─► du: WhatsApp „🚨 Ticket #12 … 🤖 An Hermes übergeben“
-   └─► Hermes-Webhook (signiert) → Hermes sucht und repariert
-          └─► POST /webhook/hermes {"status":"fixed", …}
-                 ├─► Nutzer: „Ist behoben, probier's nochmal“ (Ticket gelöst)
-                 └─► du: „✅ Hermes hat Ticket #12 gelöst: …“
-```
-
-Automatisch übergeben werden eskalierte Tickets ab der eingestellten Schwere (Standard: *hoch*) und erkannte Ausfälle von Jellyfin/Plex/Silo. Andere Tickets übergibst du in der Oberfläche (Ticket öffnen → *An Hermes übergeben*) oder im Admin-Chat („Gib Ticket 7 an Hermes“). Meldet sich Hermes nach 6 Stunden nicht, erinnert dich der Bot.
-
-**1. Route in Hermes anlegen.** In `~/.hermes/config.yaml` (die Werkzeuge lassen sich nur hier freigeben, nicht per `hermes webhook subscribe`):
-
-```yaml
-platforms:
-  webhook:
-    enabled: true
-    extra:
-      host: 0.0.0.0          # vom Bot-Container aus erreichbar
-      port: 8644
-      routes:
-        media-agentcy:
-          secret: "<langes zufälliges Secret>"
-          events: ["ticket", "outage"]
-          prompt: "{task}"
-          toolsets: ["debugging", "skills", "memory"]   # Terminal + Dateien, damit Hermes nachsehen und sich zurückmelden kann
-          deliver: "log"     # oder z. B. telegram, wenn du Hermes' ausführlichen Bericht zusätzlich dort willst
-```
-
-Ohne `toolsets` bekommen Webhook-Sitzungen in Hermes nur Websuche. Dann kann Hermes weder auf den Server schauen noch sich beim Bot zurückmelden. Hermes startet neu, danach prüft `curl http://<hermes-ip>:8644/health` die Erreichbarkeit.
-
-**2. Im Bot eintragen.** Einstellungen → *Hermes Agent*:
-- Webhook-URL: `http://<hermes-ip>:8644/webhooks/media-agentcy`
-- Secret: das aus der Route
-- Adresse dieses Bots: `http://<unraid-ip>:8085`. Unter dieser Adresse meldet sich Hermes zurück.
-
-**Was Hermes bekommt:** eine Aufgabenbeschreibung mit Ticket, Diagnose des Bots, bisherigen Versuchen und den internen Adressen deiner Dienste (ohne API-Keys und ohne Telefonnummern), außerdem einen `curl`-Befehl mit einem Schlüssel, der nur für diese eine Übergabe gilt. Hermes meldet `working` (Zwischenstand), `fixed`, `failed` oder `needs_admin`, optional mit einem Satz für den Nutzer.
-
-Damit Hermes etwas reparieren kann, braucht er Zugriff auf den Server (z. B. SSH oder Docker). Wie viel er darf, legst du in Hermes fest. Lass die Freigabe für gefährliche Befehle dort an: Der Text des Nutzers steht zwar als „nur Information“ markiert in der Aufgabe, bleibt aber fremder Text.
-
 ### API-Keys
 
 | Dienst | Wo |
@@ -283,7 +274,9 @@ Ein in der Oberfläche gesetzter Wert hat Vorrang vor Umgebungsvariablen. „Zur
 - „Leg Lisa ein Silo-Konto an“ (ohne bekannte E-Mail-Adresse fragt der Bot sie danach)
 - „Heute Abend Wartung bis ca. 23 Uhr, Festplattentausch“ / „Wartung ist vorbei“
 - „Zeig mir den Wochenrückblick“ / „Schick den Wochenrückblick jetzt raus“
-- „Gib Ticket 7 an Hermes, schau mal nach dem Transcoding“
+- „Prüfe die GPU-Auslastung und die Docker-Protokolle“
+
+Mit `/passwort` oder „Ich habe mein Passwort vergessen“ starten aktive Nutzer den Reset im privaten WhatsApp-Chat. Bei zwei verknüpften Konten fragt der Bot nach. Antworte innerhalb von fünf Minuten mit „Silo“ oder „Jellyfin“. Bei nur einem Konto geht es direkt zur Bestätigung. Mit `/passwort jellyfin` oder `/passwort silo` wählst du den Dienst direkt. Die angezeigte Bestätigung gilt fünf Minuten. /passwort abbrechen verwirft sie. Pro Nutzer und Dienst ist alle zehn Minuten ein Versuch möglich. Jellyfin benötigt eine hinterlegte Benutzer-ID und den passenden Namen. Das Zufallspasswort kommt direkt per WhatsApp und sollte sofort geändert werden. Prüfe deshalb beim Import die Zuordnung zur Telefonnummer. Silo benötigt eine öffentliche URL und eingerichteten Mailversand für den Reset-Link. Admin- und deaktivierte Medienkonten sind ausgeschlossen.
 
 Befehle ohne KI: `/hilfe`, `/reset` (Verlauf leeren), `/status` (Admin: Dienste prüfen).
 
@@ -300,7 +293,7 @@ Web-Oberfläche ──► dieselbe Datenbank, Live-Events, Einstellungen (überl
 ```
 
 Der **Nutzer-Agent** darf nur für sich selbst handeln: suchen, anfragen (erst nach bestätigtem Cover, Tageslimit), Tickets anlegen, diagnostizieren, `fix_media` (Ersetzen höchstens einmal pro Ticket und mit Tageslimit, hängende Downloads neu holen), den Server prüfen (`check_server`), eskalieren, eigenes Gedächtnis pflegen.
-Unter **Persönlichkeit → Arbeitsweise bei Problemen** stellst du ein, wie selbstständig er ist. *Selbstständig* (Standard): Er muss erst selbst untersuchen oder etwas versuchen, bevor er an dich oder Hermes eskalieren darf (außer bei Dingen, die nur ein Mensch lösen kann, z. B. Konto oder Passwort), und Fälle mit geringer Schwere landen nur als Ticket in der Oberfläche. *Vorsichtig*: das bisherige Verhalten.
+Unter **Persönlichkeit → Arbeitsweise bei Problemen** stellst du ein, wie selbstständig er ist. *Selbstständig* (Standard): Er muss erst selbst untersuchen oder etwas versuchen, bevor er an dich eskalieren darf (außer bei Dingen, die nur ein Mensch lösen kann, z. B. Konto oder Passwort), und Fälle mit geringer Schwere landen nur als Ticket in der Oberfläche. *Vorsichtig*: das bisherige Verhalten.
 
 Der **Admin-Agent** (deine Nummer) kann zusätzlich Nutzer freischalten, sperren und verknüpfen, Tickets verwalten, Nutzern Nachrichten ausrichten, Rundnachrichten schicken, den Systemzustand prüfen und das Gedächtnis aller Nutzer lesen. Außerdem:
 - **Einstellungen per Chat**: „Stell den Wochenrückblick auf Sonntag 19 Uhr“, „Erhöhe das Anfragelimit auf 15“ – er liest und ändert alles, was auf der Einstellungsseite steht (`list_settings`, `update_settings`). Secrets zeigt er nie an. Beim Wechsel von KI-Anbieter oder Modell testet er die neue Verbindung, bevor er speichert.
@@ -314,11 +307,10 @@ Der **Admin-Agent** (deine Nummer) kann zusätzlich Nutzer freischalten, sperren
 - `replace_file` löscht die aktuelle Datei, bevor neu gesucht wird. Das ist abschaltbar (`AUTOFIX_REPLACE_FILE=false`), läuft höchstens einmal pro Ticket und unterliegt einem Tageslimit. Findet sich nach 72 h nichts, geht es automatisch an dich.
 - Beim **Kontoanlegen** erzeugt der Bot ein zufälliges Passwort und schickt es direkt per WhatsApp. Es landet weder bei der KI noch in der Oberfläche, im Verlauf steht nur `••••••`. Der Nutzer sollte es in Jellyfin ändern.
 - **Sprachnachrichten** gehen an den eingestellten Transkriptions-Dienst (Einstellungen → *Sprachnachrichten*), und zwar erst, nachdem die Nummer als freigeschalteter Nutzer erkannt wurde. Mit einem lokalen faster-whisper-Server verlassen sie dein Netz nicht.
-- **Hermes** bekommt Meldungen nur signiert (HMAC-SHA256 mit Zeitstempel). Jede Übergabe hat einen eigenen Rückmelde-Schlüssel. Er gilt 7 Tage und nur bis zur abschließenden Meldung, in der Datenbank liegt nur sein Hash. Was Hermes auf dem Server darf, entscheidest du in Hermes.
 - Für **Wochenrückblick** und Wartungs-Ablauf zählt die Zeitzone des Containers (`TZ`, z. B. `Europe/Berlin`).
 - Baileys ist eine **inoffizielle** WhatsApp-Bibliothek. Der Bot verschickt nur Antworten und Benachrichtigungen, mit Abstand zwischen den Nachrichten. Für Massen-Broadcasts ist er nicht gedacht.
 - Das **ChatGPT-Abo** läuft über OpenAIs „Sign in with ChatGPT“ für Open-Source-Apps. Das ist bei OpenAI noch eine Vorschau; Einschränkungen siehe [Preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
-- Das **Grok-Abo** nutzt xAIs Anmeldung per Code (OAuth Device Flow) mit dem gemeinsamen Client, den xAI für Fremd-Apps wie Hermes Agent, OpenClaw und OpenCode bereitstellt – auf der Bestätigungsseite kann deshalb „Grok CLI“ stehen. Eine eigene Registrierung für Apps bietet xAI nicht an.
+- Das **Grok-Abo** nutzt xAIs Anmeldung per Code (OAuth Device Flow) mit dem gemeinsamen Client, den xAI für Fremd-Apps wie OpenClaw und OpenCode bereitstellt – auf der Bestätigungsseite kann deshalb „Grok CLI“ stehen. Eine eigene Registrierung für Apps bietet xAI nicht an.
 - **OpenCode Go** nutzt den öffentlichen Console-Device-Flow (`client_id: opencode-cli`), denselben Weg wie OpenCode und OpenClaw. Die Zugangstoken liegen nur in `<DATA_DIR>/opencode-go-auth.json`; ein Abmelden im Bot löscht sie lokal, die Sitzung im OpenCode Console kann separat entfernt werden. Go ist für Coding-Agenten gedacht – für einen Chat-Support-Bot gelten die normalen Go-Nutzungsbedingungen von OpenCode.
 - Gegen echte Server noch nicht vollständig getestet: Ombi (deren API ist uneinheitlich), Plex-Details sowie die ChatGPT-, Grok- und OpenCode-Go-Anbieter. Die automatischen Tests decken Jellyseerr, Radarr, Jellyfin und Silo mit einem Fake-Server ab; der OpenCode-Device-Flow und die Go-Anfragen sind mit einem Fake-Server getestet, die echte Go-Inferenz braucht ein aktives Abo. Silo ist noch vor Version 1.0, seine API kann sich ändern. Bei Silo zählen alle Profile eines Kontos zusammen.
 
@@ -381,7 +373,7 @@ src/
   messaging/    Router: Onboarding, Zugriff, Debounce, Warteschlangen
   notifier/     Poller: fertige Anfragen, Auto-Fix-Follow-up
   whatsapp/     Baileys-Client (QR-Login, LID→Telefonnummer, Bilder)
-  server/       Web-API (Login, Nutzer, Tickets, Einstellungen, Live-Events), /health, /qr, /webhook/seerr, /webhook/hermes
+  server/       Web-API (Login, Nutzer, Tickets, Einstellungen, Live-Events), /health, /qr, /webhook/seerr
   settings/     Einstellungs-Registry + Speicher (Web-Werte überlagern die Umgebung, live übernommen)
   cli/          lokaler Test-Chat
 web/            Admin-Oberfläche (React, Vite, Tailwind)

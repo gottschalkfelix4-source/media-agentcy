@@ -50,6 +50,7 @@ export const GROUPS: SettingGroup[] = [
   { id: 'seerr', label: 'Jellyseerr / Overseerr', test: 'seerr' },
   { id: 'ombi', label: 'Ombi', test: 'ombi' },
   { id: 'sonarr', label: 'Sonarr', test: 'sonarr' },
+  { id: 'bazarr', label: 'Bazarr', description: 'Untertitel für Filme und Folgen suchen und herunterladen.' },
   { id: 'radarr', label: 'Radarr', test: 'radarr' },
   { id: 'autofix', label: 'Anfragen & Auto-Fix', description: 'Limits und was der Bot selbstständig reparieren darf.' },
   {
@@ -61,12 +62,6 @@ export const GROUPS: SettingGroup[] = [
   { id: 'notify', label: 'Benachrichtigungen' },
   { id: 'digest', label: 'Wochenrückblick', description: '„Neu auf dem Server“: einmal pro Woche eine feste Nachricht (ohne KI) mit den neuen Filmen und Folgen. Nutzer können ihn mit „Wochenrückblick aus“ abbestellen.' },
   { id: 'disruption', label: 'Störungen & Wartung', description: 'Bekannte Störungen beantwortet der Bot mit einem festen Hinweis, statt jeden einzeln zu diagnostizieren. Den Wartungshinweis setzt du auf der Übersicht oder per Chat.' },
-  {
-    id: 'hermes',
-    label: 'Hermes Agent',
-    description:
-      'Ernste Probleme (z. B. „Streaming geht nicht mehr“) gibt der Bot an deinen Hermes Agent weiter. Hermes sucht die Ursache, repariert sie und meldet sich beim Bot zurück – der gibt dem Nutzer Bescheid, du bekommst jeden Zwischenstand per WhatsApp. Einrichtung in Hermes: siehe README.',
-  },
   { id: 'tuning', label: 'Feintuning', description: 'Gedächtnis und Verarbeitung. Normalerweise nicht nötig.' },
   { id: 'system', label: 'System', description: 'Server und Sicherheit.' },
 ];
@@ -187,7 +182,7 @@ export const SETTINGS: SettingDef[] = [
       { value: 'autonomous', label: 'Selbstständig' },
       { value: 'cautious', label: 'Vorsichtig' },
     ],
-    help: 'Vorsichtig: Bei Unklarheit meldet der Bot schnell an dich bzw. Hermes. Selbstständig: Der Bot prüft Dienste, Downloads und Dateien, probiert mehrere Lösungen nacheinander und meldet sich nur, wenn wirklich ein Mensch gebraucht wird (Konto, Passwort, Server down, Speicher voll, alle Versuche gescheitert). Kleine Fälle landen dann nur als Ticket in der Oberfläche statt per WhatsApp.',
+    help: 'Vorsichtig: Bei Unklarheit meldet der Bot schnell an dich. Selbstständig: Der Bot prüft Dienste, Downloads und Dateien, probiert mehrere Lösungen nacheinander und meldet sich nur, wenn wirklich ein Mensch gebraucht wird (Konto, Passwort, Server down, Speicher voll, alle Versuche gescheitert). Kleine Fälle landen dann nur als Ticket in der Oberfläche statt per WhatsApp.',
   },
   {
     key: 'PROMPT_EXTRA',
@@ -214,6 +209,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'SILO_URL', group: 'silo', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:8080' },
   { key: 'SILO_API_KEY', group: 'silo', label: 'API-Key', type: 'secret', help: 'Admin → Anmeldung & Sicherheit → API-Schlüssel → Schlüssel erstellen (beginnt mit sa_, Besitzer: ein Admin-Konto, ohne Einschränkung auf Bereiche).' },
   { key: 'SILO_PUBLIC_URL', group: 'silo', label: 'Öffentliche Adresse', type: 'url', help: 'Wird Nutzern genannt, falls sie fragen.' },
+  { key: 'SILO_ITEM_URL', group: 'silo', label: 'Titellink', type: 'text', help: 'Öffentliche URL eines Titels aus dem Webplayer mit {id} statt der Inhalts-ID. Gleiche Domain und Port wie die öffentliche Adresse, ohne Token.' },
   { key: 'SEERR_URL', group: 'seerr', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:5055' },
   { key: 'SEERR_API_KEY', group: 'seerr', label: 'API-Key', type: 'secret', help: 'Einstellungen → Allgemein' },
   { key: 'SEERR_PUBLIC_URL', group: 'seerr', label: 'Öffentliche Adresse', type: 'url' },
@@ -221,6 +217,8 @@ export const SETTINGS: SettingDef[] = [
   { key: 'OMBI_API_KEY', group: 'ombi', label: 'API-Key', type: 'secret' },
   { key: 'SONARR_URL', group: 'sonarr', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:8989' },
   { key: 'SONARR_API_KEY', group: 'sonarr', label: 'API-Key', type: 'secret', help: 'Settings → General' },
+  { key: 'BAZARR_URL', group: 'bazarr', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:6767' },
+  { key: 'BAZARR_API_KEY', group: 'bazarr', label: 'API-Key', type: 'secret' },
   { key: 'RADARR_URL', group: 'radarr', label: 'URL (intern)', type: 'url', placeholder: 'http://192.168.1.10:7878' },
   { key: 'RADARR_API_KEY', group: 'radarr', label: 'API-Key', type: 'secret', help: 'Settings → General' },
 
@@ -284,41 +282,10 @@ export const SETTINGS: SettingDef[] = [
     help: 'Der Bot pingt die Mediaserver bei jeder Prüfrunde. Zweimal hintereinander nicht erreichbar = Störung: Du bekommst eine Nachricht, Nutzer einen festen Hinweis (ohne KI) und eine Entwarnung, sobald es wieder läuft.',
   },
 
-  {
-    key: 'HERMES_WEBHOOK_URL',
-    group: 'hermes',
-    label: 'Webhook-URL',
-    type: 'url',
-    placeholder: 'http://192.168.1.10:8644/webhooks/media-agentcy',
-    help: 'http://<Hermes-IP>:8644/webhooks/<Routenname>. Die Route legst du in Hermes in ~/.hermes/config.yaml an (siehe README). Leer = keine Weitergabe.',
-  },
-  { key: 'HERMES_WEBHOOK_SECRET', group: 'hermes', label: 'Webhook-Secret', type: 'secret', help: 'Das Secret der Route. Jede Meldung wird damit signiert (HMAC-SHA256 mit Zeitstempel).' },
-  {
-    key: 'HERMES_CALLBACK_URL',
-    group: 'hermes',
-    label: 'Adresse dieses Bots für Hermes',
-    type: 'url',
-    placeholder: 'http://192.168.1.10:8085',
-    help: 'Unter dieser Adresse erreicht Hermes den Bot, um sich zurückzumelden (…/webhook/hermes). Nimm den Host-Port aus Unraid (Standard 8085), nicht 8080. Jede Übergabe bekommt einen eigenen Schlüssel.',
-  },
-  {
-    key: 'HERMES_MIN_SEVERITY',
-    group: 'hermes',
-    label: 'Automatisch weitergeben ab',
-    type: 'select',
-    default: 'high',
-    options: [
-      { value: 'critical', label: 'Kritisch (z. B. für alle kaputt)' },
-      { value: 'high', label: 'Hoch (z. B. Streaming geht nicht mehr)' },
-      { value: 'normal', label: 'Normal (alles, was eskaliert wird)' },
-      { value: 'low', label: 'Immer' },
-    ],
-    help: 'Gilt für Probleme, die der Bot nicht selbst lösen kann und an dich eskaliert. Einzelne Tickets kannst du auch von Hand übergeben.',
-  },
-  { key: 'HERMES_OUTAGES', group: 'hermes', label: 'Erkannte Ausfälle von Jellyfin/Plex/Silo weitergeben', type: 'bool', default: 'true', help: 'Braucht „Ausfälle automatisch erkennen“ unter Störungen & Wartung.' },
-  { key: 'HERMES_TIMEOUT_HOURS', group: 'hermes', label: 'Erinnern, wenn Hermes sich nicht meldet (Stunden)', type: 'int', default: '6', help: '0 = nie erinnern.' },
-
   { key: 'NOTIFY_POLL_MINUTES', group: 'notify', label: 'Prüfintervall (Minuten)', type: 'int', default: '5', help: 'Wie oft auf fertige Anfragen und Auto-Fixes geprüft wird.' },
+  { key: 'MORNING_HOUR', group: 'notify', label: 'Admin-Tagesbericht', type: 'int', default: '8', help: 'Stunde in Serverzeit (0–23). Mit -1 deaktivieren.' },
+  { key: 'SUPPORT_FOLLOWUP', group: 'notify', label: 'Bei gelösten Tickets nachfragen', type: 'bool', default: 'true' },
+  { key: 'PLAYBACK_REVIEW', group: 'notify', label: 'Wiedergaben prüfen', type: 'bool', default: 'true', help: 'Alle zehn Minuten parallele Streams, wechselnde Geräte und wiederholte Jellyfin-Fehler prüfen.' },
   {
     key: 'NOTIFY_STYLE',
     group: 'notify',

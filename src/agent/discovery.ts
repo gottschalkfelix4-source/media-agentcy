@@ -6,6 +6,16 @@ import { availabilityKey } from '../notifier/notifications.js';
 
 type Follow = { user_id: number; type: 'tv' | 'movie'; tmdb: number; title: string; state: string };
 
+async function episodes(ctx: AppContext, tmdb: number) {
+  const sonarr = ctx.services.sonarr;
+  if (!sonarr) return undefined;
+  const series = await sonarr.find({tmdbId:tmdb});
+  if (series.length !== 1) return [];
+  return (await sonarr.episodes(series[0].sonarrId))
+    .filter(e => e.hasFile && e.seasonNumber > 0)
+    .map(e => 'S' + e.seasonNumber + 'E' + e.episodeNumber);
+}
+
 function snapshot(d: Awaited<ReturnType<SeerrClient['details']>>) {
   const date = d.releaseDate || d.firstAirDate;
   return {
@@ -34,7 +44,8 @@ export const discovery = defineTool({
     }
     const d = await seerr.details(type, tmdb);
     const title = d.title ?? d.name ?? String(tmdb);
-    db.prepare('INSERT OR IGNORE INTO follows VALUES(?,?,?,?,?)').run(id,type,tmdb,title,JSON.stringify(snapshot(d)));
+    const state = { ...snapshot(d), episodes: type === 'tv' ? await episodes(ctx,tmdb).catch(() => undefined) : undefined };
+    db.prepare('INSERT OR IGNORE INTO follows VALUES(?,?,?,?,?)').run(id,type,tmdb,title,JSON.stringify(state));
     return { following: title };
   },
 });
@@ -60,15 +71,26 @@ export async function checkFollows(ctx: AppContext) {
   const db = ctx.repo.db;
   const rows = db.prepare("SELECT f.* FROM follows f JOIN users u ON u.id=f.user_id WHERE u.status='active'").all() as unknown as Follow[];
   let errors = 0;
+  const cache = new Map<number,ReturnType<typeof episodes>>();
   for (const row of rows) {
     try {
-      const next = snapshot(await seerr.details(row.type, row.tmdb));
+      const next: ReturnType<typeof snapshot> & { episodes?: string[] } = snapshot(await seerr.details(row.type, row.tmdb));
       const prev = JSON.parse(row.state) as typeof next;
+      if (row.type === 'tv') {
+        if (!cache.has(row.tmdb)) cache.set(row.tmdb,episodes(ctx,row.tmdb));
+        next.episodes = await cache.get(row.tmdb)!.catch(() => { errors++; return prev.episodes; }) ?? prev.episodes;
+      }
+      const known = new Set(prev.episodes);
+      const added = prev.episodes ? next.episodes?.filter(e => !known.has(e)) ?? [] : [];
       const seasons = next.seasons.filter(n => !prev.seasons.includes(n));
       const available = next.available && !prev.available;
       const message = available && seasons.length ? 'jetzt vollständig verfügbar, neu dabei Staffel ' + seasons.join(', ') : available ? 'jetzt verfügbar' : seasons.length ? 'neu verfügbar – Staffel ' + seasons.join(', ') : next.released && !prev.released ? 'heute oder kürzlich erschienen' : '';
       const args = [row.user_id,row.type,row.tmdb];
       if (!db.prepare('SELECT 1 FROM follows WHERE user_id=? AND type=? AND tmdb=?').get(...args)) continue;
+      if (added.length && !available && !seasons.length) {
+        const text = row.title + ' · Neue Folgen in Sonarr: ' + added.slice(0,12).join(', ') + (added.length > 12 ? ' …' : '');
+        ctx.notify.notify({ userId: row.user_id, key: 'episodes:' + row.tmdb + ':' + added.join(','), template:text, event:text, mode:'template' });
+      }
       if (message) {
         const text = row.title + ' · ' + message + '.';
         ctx.notify.notify({ userId: row.user_id, key: available ? availabilityKey(row.title,row.tmdb,row.type) : 'follow:' + row.type + row.tmdb + message,

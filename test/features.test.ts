@@ -102,6 +102,66 @@ before(async () => {
 
 after(() => stt.close());
 
+test('password reset requires a one-shot confirmation and keeps credentials out of history', async (t) => {
+  const { JellyfinClient } = await import('../src/integrations/jellyfin.js');
+  const { SiloClient } = await import('../src/integrations/silo.js');
+  const services = app.ctx.services;
+  const { jellyfin, silo } = services;
+  t.after(() => { services.jellyfin = jellyfin; services.silo = silo; });
+  const jf = services.jellyfin = new JellyfinClient('http://unused', 'test');
+  const si = services.silo = new SiloClient('http://unused', 'test');
+  const waId = '4915100000901';
+  const u = app.repo.createUser(waId, { status: 'active' });
+  app.repo.updateUser(u.id, { jellyfin_user_id: 'abc', jellyfin_username: 'max', silo_username: 'max' });
+  const chat = async (text: string) => {
+    await app.router.onIncoming({ waId, text, jid: waId + '@s.whatsapp.net' });
+    return lastTo(waId);
+  };
+  const start = async (service: string) => (await chat('/passwort ' + service)).match(/\/passwort \w+ \d{6}/)![0];
+  const calls = llmCalls;
+  const writes: unknown[][] = [];
+  let admin = true;
+  jf.api.get = async () => ({ Id: 'abc', Name: 'max', Policy: { IsDisabled: false, IsAdministrator: admin } }) as never;
+  jf.api.post = si.api.post = async (...args) => {
+    writes.push(args);
+    return { delivery_status: 'sent' } as never;
+  };
+  si.api.get = async () => ({ items: [{ id: 'xyz', username: 'max', role: 'user', enabled: true, email: 'max@example.org' }] }) as never;
+  assert.match(await chat('Ich habe mein Passwort vergessen!'), /„Silo“ oder „Jellyfin“/);
+  assert.match(await chat('Jellyfin'), /\/passwort jellyfin \d{6}/);
+  assert.match(await chat('/passwort'), /Für welches Konto/);
+  assert.match(await chat('Silo'), /\/passwort silo \d{6}/);
+  assert.match(await chat('Jellyfin-Passwort vergessen'), /\/passwort jellyfin \d{6}/);
+  app.repo.updateUser(u.id, { silo_username: null });
+  assert.match(await chat('/passwort'), /\/passwort jellyfin \d{6}/);
+  assert.doesNotMatch(await chat('/passwort silo'), /\/passwort jellyfin/);
+  app.repo.updateUser(u.id, { jellyfin_user_id: null, jellyfin_username: null });
+  assert.match(await chat('/passwort'), /kein verknüpftes/);
+  app.repo.updateUser(u.id, { silo_username: 'max' });
+  assert.match(await chat('/passwort'), /\/passwort silo \d{6}/);
+  app.repo.updateUser(u.id, { jellyfin_user_id: 'abc', jellyfin_username: 'max' });
+  const stale = await start('jellyfin');
+  app.repo.updateUser(u.id, { jellyfin_user_id: 'def' });
+  await chat(stale);
+  app.repo.updateUser(u.id, { jellyfin_user_id: 'abc' });
+  await chat(await start('jellyfin'));
+  assert.equal(writes.length, 0);
+  admin = false;
+  app.repo.setKv('password_reset:jellyfin:' + u.id, '0');
+  const confirm = await start('jellyfin');
+  assert.equal(writes.length, 0);
+  const pw = (await chat(confirm)).match(/Passwort: (\S{12})/)![1];
+  await chat(confirm);
+  assert.match(await chat(await start('jellyfin')), /10 Minuten/);
+  assert.match(await chat(await start('silo')), /E-Mail verschickt/);
+  assert.deepEqual(writes, [
+    ['/Users/Password', { NewPw: pw, ResetPassword: false }, { userId: 'abc' }],
+    ['/api/v2/admin/users/xyz/password-reset', { delivery: 'email' }],
+  ]);
+  assert.equal(llmCalls, calls);
+  assert.deepEqual(app.repo.recentMessages(u.id, 10), []);
+});
+
 test('onboarding: Jellyfin + Jellyseerr account, the password only goes out via WhatsApp', async () => {
   const { onboardUser, usernameFor } = await import('../src/agent/onboarding.js');
   const u = app.repo.createUser('4915100000101', { status: 'active', display_name: 'Jörg Müller' });

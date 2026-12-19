@@ -202,9 +202,39 @@ export class SiloClient {
     return { id: r.id, username };
   }
 
+  async passwordResetTarget(username: string, requireEmail = true) {
+    const page = await this.api.get<Page<SiloAccount>>('/api/v2/admin/users', { identity: username, limit: 5 });
+    const exact = page.items.filter((u) => u.username.toLowerCase() === username.toLowerCase());
+    const u = exact[0];
+    return exact.length === 1 && u.role === 'user' && !u.is_owner && u.enabled === true && (!requireEmail || u.email) ? u.id : undefined;
+  }
+
+  async devices(account: string) {
+    const rows: { id: string; label: string }[] = [];
+    let cursor: string | undefined;
+    do {
+      const page: Page<{ id: string; device_name: string }> = await this.api.get(
+        '/api/v2/admin/users/' + sid(account) + '/login-sessions', { limit: 100, cursor });
+      rows.push(...page.items.map(d => ({ id: d.id, label: d.device_name })));
+      cursor = page.page?.has_more ? page.page.next_cursor : undefined;
+    } while (cursor && rows.length < 500);
+    return rows;
+  }
+
+  async logout(account: string, id?: string) {
+    await this.api.delete('/api/v2/admin/users/' + sid(account) + '/login-sessions' + (id ? '/' + sid(id) : ''));
+  }
+
+  async sendPasswordReset(id: string) {
+    const result = await this.api.post<{ delivery_status: string }>(
+      '/api/v2/admin/users/' + sid(id) + '/password-reset', { delivery: 'email' },
+    );
+    return result.delivery_status === 'sent';
+  }
+
   private async accountByName(username: string) {
     const res = await this.api.get<Page<SiloAccount>>('/api/v2/admin/users', { identity: username, limit: 5 });
-    return res.items.find((u) => u.username.toLowerCase() === username.toLowerCase()) ?? res.items[0];
+    return res.items.find((u) => u.username.toLowerCase() === username.toLowerCase());
   }
 
   /**

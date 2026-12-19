@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
-import { hermesCallback } from '../src/agent/hermes.js';
 import { Poller } from '../src/notifier/poller.js';
+import { parseInfra, requestRestart, reviewInfra, infraReport } from '../src/notifier/infra.js';
 import { recommendations } from '../src/agent/discovery.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -16,6 +15,12 @@ import { LLMError } from '../src/llm/types.js';
 import { checkFollows, discovery } from '../src/agent/discovery.js';
 import { auditLibrary } from '../src/notifier/audit.js';
 import type { ToolContext } from '../src/agent/tool.js';
+import { SelfService, quietUntil } from '../src/messaging/selfService.js';
+import { ticketReview, solutions, playbackReview, reports } from '../src/notifier/support.js';
+import { viewing, subtitles, setup as setupDevice, suggestions, languages } from '../src/agent/companion.js';
+import { JellyfinClient } from '../src/integrations/jellyfin.js';
+import { SiloClient } from '../src/integrations/silo.js';
+import { ApiClient } from '../src/integrations/http.js';
 
 function setup() {
   const file = path.join(mkdtempSync(path.join(tmpdir(),'media-ops-')),'app.db');
@@ -30,6 +35,304 @@ function setup() {
   ctx.notify = new NotificationCenter(ctx);
   return {file,repo,user,ctx,sent};
 }
+
+const monitorData = () => ({
+  at:Date.now(),cpu:30,ram:55,gpu:[{name:'Intel',busy:null}],storage:[{mount:'/mnt/cache',totalKiB:100,freeKiB:50}],
+  disks:[{name:'cache',status:'DISK_OK',numErrors:'0',temp:'37'}],threshold:3,cooldown:60,max:2,
+  containers:[{name:'Jellyfin',state:'running',health:'healthy',mode:'observe',http:200,failures:0,result:'',
+    cpu:'0%',memory:'10MiB',logs:{memory:0,disk:0,permissions:0,network:0,other:0}}],
+});
+
+test('host policy rejects unapproved, stale and malformed restart targets', async () => {
+  const {ctx,repo} = setup();
+  const input = monitorData();
+  assert.equal(requestRestart('Jellyfin',parseInfra(input)),false);
+  input.containers[0].mode='manual';
+  assert.equal(requestRestart('unlisted',parseInfra(input)),false);
+  assert.equal(requestRestart('Jellyfin',parseInfra(input,input.at+181000)),false);
+  input.containers[0].name='../../other';
+  assert.throws(()=>parseInfra(input));
+  await assert.rejects(infraReport.run({},ctx));
+  repo.db.close();
+});
+
+test('monitor filters transient load, alerts admins once and reports recovery',async () => {
+  const {ctx,repo,sent} = setup();
+  repo.createUser('987654321',{status:'active',role:'admin'});
+  const input = monitorData();
+  input.cpu=99;
+  input.storage[0].freeKiB=5;
+  input.containers[0].logs.permissions=1;
+  reviewInfra(ctx,parseInfra(input));
+  reviewInfra(ctx,parseInfra(input));
+  await ctx.notify.flush();
+  assert.equal(sent.length,0);
+  input.at++;
+  reviewInfra(ctx,parseInfra(input));
+  await ctx.notify.flush();
+  assert.equal(sent.length,1);
+  assert.match(sent[0],/CPU.*95/);
+  assert.match(sent[0],/cache/);
+  assert.match(sent[0],/Jellyfin/);
+  reviewInfra(ctx,parseInfra({...monitorData(),at:input.at+1000}));
+  await ctx.notify.flush();
+  assert.match(sent[1],/Entwarnung/);
+  repo.db.close();
+});
+
+test('verified restart logged and announced once, no arbitrary log text survives parsing',async () => {
+  const {ctx,repo,sent} = setup();
+  repo.createUser('987654321',{status:'active',role:'admin'});
+  const input = monitorData();
+  input.containers[0].result='verified';
+  const data = parseInfra({...input,raw:'sensitive'});
+  assert.ok(!JSON.stringify(data).includes('sensitive'));
+  reviewInfra(ctx,data);
+  reviewInfra(ctx,data);
+  await ctx.notify.flush();
+  assert.equal(sent.length,1);
+  assert.match(sent[0],/Neustart bestätigt/);
+  repo.db.close();
+});
+
+test('one-use invitations do not reactivate blocked users or persist their bearer code', async () => {
+  const {ctx,repo,sent,user} = setup();
+  const admin = repo.createUser('987654321',{status:'active',role:'admin'});
+  const flow = new SelfService();
+  await flow.handle(ctx,user,'/einladen');
+  assert.doesNotMatch(sent.pop()!,/beitreten/);
+  await flow.handle(ctx,admin,'/einladen');
+  const cmd = sent.pop()!.split('\n').at(-1)!;
+  assert.match(cmd,/^\/beitreten [0-9a-f]{24}$/);
+  assert.ok(!JSON.stringify(repo.db.prepare('SELECT * FROM kv').all()).includes(cmd.split(' ')[1]));
+  repo.updateUser(user.id,{status:'blocked'});
+  await flow.invite(ctx,user.wa_id,'x',cmd);
+  assert.equal(repo.getUser(user.id)?.status,'blocked');
+  await Promise.all(['12345','67890'].map(wa => flow.invite(ctx,wa,wa+'@s.whatsapp.net',cmd)));
+  assert.equal(repo.getUserByWaId('12345')?.status,'active');
+  assert.ok(!repo.getUserByWaId('67890'));
+  repo.db.close();
+});
+
+test('device confirmation rechecks ownership, isolates services and cannot be replayed',async () => {
+  const {ctx,repo,sent,user} = setup();
+  repo.updateUser(user.id,{jellyfin_user_id:'abc',jellyfin_username:'max',silo_username:'max'});
+  const u = repo.getUser(user.id)!;
+  const flow = new SelfService();
+  const jf = ctx.services.jellyfin = new JellyfinClient('http://unused','test');
+  const si = ctx.services.silo = new SiloClient('http://unused','test');
+  const calls:unknown[] = [];
+  jf.api.delete = si.api.delete = async (...args) => { calls.push(args); return undefined as never; };
+  jf.canResetPassword = async () => true;
+  let owner = 'abc';
+  jf.api.get = async () => ({ Items:[{Id:'my-device',Name:'TV',LastUserId:owner},{Id:'foreign',Name:'Office',LastUserId:'zzz'}] }) as never;
+  si.passwordResetTarget = async () => 'user1';
+  si.devices = async () => [{id:'session1',label:'Handy'}];
+  const chat = async (text:string) => { await flow.handle(ctx,u,text); return sent.at(-1)!; };
+  assert.doesNotMatch(await chat('/geräte jellyfin'),/Office/);
+  const first = (await chat('/abmelden 1')).split('\n').at(-1)!;
+  owner = 'zzz';
+  await chat(first);
+  assert.equal(calls.length,0);
+  owner = 'abc';
+  await chat('/geräte jellyfin');
+  const confirm = (await chat('/abmelden 1')).split('\n').at(-1)!;
+  await chat(confirm);
+  await chat(confirm);
+  await chat('/geräte silo');
+  await chat((await chat('/abmelden alle')).split('\n').at(-1)!);
+  assert.deepEqual(calls,[['/Devices',{id:'my-device'}],['/api/v2/admin/users/user1/login-sessions']]);
+  repo.db.close();
+});
+
+test('quiet hours span midnight, outbox retains notices without failed attempts',async () => {
+  const {ctx,user,repo,sent} = setup();
+  assert.equal(quietUntil('22-8',new Date(2026,1,1,23)),new Date(2026,1,2,8).getTime());
+  assert.equal(quietUntil('22-8',new Date(2026,1,2,8)),0);
+  const h = new Date().getHours();
+  const flow = new SelfService();
+  await flow.handle(ctx,user,'/ruhe '+h+'-'+((h+2)%24));
+  ctx.notify.notify({userId:user.id,template:'Test',event:'Test'});
+  await ctx.notify.flush();
+  assert.equal(repo.db.prepare('SELECT attempts FROM outbox').get()?.attempts,0);
+  assert.ok(!sent.includes('Test'));
+  await flow.handle(ctx,user,'/ruhe aus');
+  await (ctx.notify as NotificationCenter).retryDue();
+  assert.equal(sent.at(-1),'Test');
+  repo.db.close();
+});
+
+test('film night needs consent and intersects available titles without sharing preferences',async () => {
+  const {ctx,repo,user,sent} = setup();
+  const other = repo.createUser('56789',{status:'active'});
+  repo.updateUser(user.id,{jellyfin_user_id:'a'});
+  repo.updateUser(other.id,{jellyfin_user_id:'b'});
+  const flow = new SelfService();
+  ctx.services.jellyfin = {suggestions:async (id:string) => [{tmdb:'1',title:'Together',genres:['Drama']},{tmdb:id,title:'Private'}]} as never;
+  await flow.handle(ctx,repo.getUser(user.id)!,'/filmabend neu Drama');
+  const cmd = sent.at(-1)!.match(/\/filmabend [a-f0-9]{12}/)![0];
+  await flow.handle(ctx,repo.getUser(other.id)!,cmd);
+  assert.doesNotMatch(sent.at(-1)!,/Together/);
+  await flow.handle(ctx,repo.getUser(other.id)!,cmd+' Comedy');
+  assert.match(sent.at(-1)!,/Together/);
+  assert.doesNotMatch(sent.at(-1)!,/Private|Drama/);
+  await flow.handle(ctx,repo.getUser(other.id)!,'/filmabend aus');
+  await flow.handle(ctx,repo.getUser(user.id)!,cmd);
+  assert.doesNotMatch(sent.at(-1)!,/Together/);
+  repo.db.close();
+});
+
+test('feedback follows solved tickets once, confirms own solution and anonymizes cross-user hints',async () => {
+  const {ctx,repo,user,sent} = setup();
+  const other = repo.createUser('56789',{status:'active'});
+  const t = repo.createTicket({user_id:user.id,title:'Tonproblem',description:'Rauschen',category:'audio',severity:'low'});
+  repo.appendTicketAction(t.id,'rescan: Titel','ok');
+  repo.updateTicket(t.id,{status:'resolved',resolution:'Private Lösung'});
+  repo.db.exec("UPDATE tickets SET resolved_at=datetime('now','-7 hours')");
+  await ticketReview(ctx);
+  await ticketReview(ctx);
+  await ctx.notify.flush();
+  assert.equal(sent.length,1);
+  const flow = new SelfService();
+  await flow.handle(ctx,other,'/gelöst '+t.id);
+  assert.equal(repo.getTicket(t.id)?.status,'resolved');
+  await flow.handle(ctx,user,'/gelöst '+t.id);
+  assert.equal(repo.getTicket(t.id)?.status,'closed');
+  const hints = JSON.stringify(await solutions.run({query:'Tonproblem'},{...ctx,user:other}));
+  assert.match(hints,/Bibliothek/);
+  assert.doesNotMatch(hints,/Private Lösung/);
+  repo.db.close();
+});
+
+test('episode subscription ignores initial catalog, reports new file once, includes future calendar',async () => {
+  const {ctx,repo,sent} = setup();
+  const eps = [{seasonNumber:1,episodeNumber:1,hasFile:true},{seasonNumber:1,episodeNumber:2,hasFile:false,airDateUtc:'2099-01-01'}];
+  ctx.services.seerr = {details:async () => ({name:'Serie',mediaInfo:{status:4}})} as never;
+  ctx.services.sonarr = {find:async () => [{sonarrId:1}],episodes:async () => eps} as never;
+  await discovery.run({action:'follow',type:'tv',tmdb:4},ctx);
+  await checkFollows(ctx);
+  assert.match(JSON.stringify(await viewing.run({action:'calendar'},ctx)),/2099/);
+  eps[1].hasFile = true;
+  await checkFollows(ctx);
+  await checkFollows(ctx);
+  await ctx.notify.flush();
+  assert.equal(sent.length,1);
+  assert.match(sent[0],/S1E2/);
+  assert.doesNotMatch(sent[0],/S1E1/);
+  repo.db.close();
+});
+
+test('monthly summary, resume and device help use linked account and public URL',async () => {
+  const {ctx,repo} = setup();
+  ctx.user.jellyfin_user_id = 'abc';
+  ctx.user.jellyfin_username = 'max';
+  ctx.config.JELLYFIN_PUBLIC_URL = 'https://public.example';
+  const jf = ctx.services.jellyfin = new JellyfinClient('http://unused','secret',ctx.config.JELLYFIN_PUBLIC_URL);
+  jf.api.get = async (_,q) => {
+    assert.equal(q?.userId,'abc');
+    return {Items:[{Id:'1',Type:'Movie',Name:'Film',Genres:['Action'],RunTimeTicks:6000000000,UserData:{LastPlayedDate:'2026-02-01',PlaybackPositionTicks:1200000000}}]} as never;
+  };
+  assert.match(JSON.stringify(await viewing.run({action:'month',month:'2026-02'},ctx)),/"runtimeMinutes":10/);
+  assert.match(JSON.stringify(await viewing.run({action:'resume'},ctx)),/"position":2/);
+  assert.match(JSON.stringify(await setupDevice.run({device:'LG'},ctx)),/public.example/);
+  repo.db.close();
+});
+
+test('Bazarr uses exact local file IDs, prevents duplicate searches and filters new suggestions',async t => {
+  const {ctx,repo} = setup();
+  ctx.config.BAZARR_URL = 'http://unused';
+  ctx.config.BAZARR_API_KEY = 'test';
+  ctx.services.radarr = {allMovies:async () => [{tmdbId:1,id:456,hasFile:true}]} as never;
+  ctx.services.seerr = {api:{get:async () => ({results:[{id:1,title:'old',mediaInfo:{status:5}},{id:2,title:'new'}]})}} as never;
+  const request = t.mock.method(ApiClient.prototype,'request',async () => undefined);
+  const args = {type:'movie' as const,tmdb:1,language:'de'};
+  await subtitles.run(args,ctx);
+  await assert.rejects(subtitles.run(args,ctx));
+  assert.deepEqual(request.mock.calls[0].arguments,['PATCH','/movies/subtitles',{query:{language:'de',forced:'false',hi:'false',radarrid:456}}]);
+  assert.doesNotMatch(JSON.stringify(await suggestions.run({type:'movie',tmdb:1},ctx)),/old/);
+  repo.db.close();
+});
+
+test('parallel streams and playback failures prompt separate notices, reports restricted to admins',async () => {
+  const {ctx,repo,sent,user} = setup();
+  repo.createUser('987654321',{status:'active',role:'admin'});
+  repo.updateUser(user.id,{jellyfin_user_id:'abc'});
+  ctx.services.jellyfin = {sessions:async () => Array(3).fill({user:'max',nowPlaying:'Film',device:'TV'}),
+    api:{get:async () => ({Items:Array(2).fill({UserId:'abc',Date:new Date().toISOString(),Type:'PlaybackError',Severity:'Error'})})},
+    users:async () => [{name:'max',lastActivity:'2020-01-01'}]} as never;
+  await playbackReview(ctx);
+  await playbackReview(ctx);
+  await ctx.notify.flush();
+  assert.equal(sent.length,2);
+  await assert.rejects(reports.run({report:'inactive',days:90},ctx));
+  assert.match(JSON.stringify(await reports.run({report:'inactive',days:90},{...ctx,isAdmin:true})),/max/);
+  repo.db.close();
+});
+
+test('language check leaves the file alone and only starts a search on request',async () => {
+  const {ctx,repo} = setup();
+  const calls:number[] = [];
+  ctx.services.radarr = {find:async () => [{radarrId:88,file:{languages:['English']}}],search:async (id:number) => calls.push(id)} as never;
+  assert.match(JSON.stringify(await languages.run({type:'movie',tmdb:7,upgrade:false},ctx)),/English/);
+  assert.equal(calls.length,0);
+  await languages.run({type:'movie',tmdb:7,upgrade:true},ctx);
+  await assert.rejects(languages.run({type:'movie',tmdb:7,upgrade:true},ctx));
+  assert.deepEqual(calls,[88]);
+  repo.db.close();
+});
+
+test('watch time requires separate consent and removes data on opt-out',async () => {
+  const {ctx,repo,user} = setup();
+  repo.updateUser(user.id,{jellyfin_user_id:'abc',jellyfin_username:'max'});
+  const u = repo.getUser(user.id)!;
+  const flow = new SelfService();
+  ctx.services.jellyfin = {sessions:async () => [{user:'max',nowPlaying:'Film'}]} as never;
+  const key = 'watch_time:' + u.id;
+  repo.setKv('recommend_history:' + u.id,'1');
+  await playbackReview(ctx);
+  assert.equal(repo.getKv(key),undefined);
+  await flow.handle(ctx,u,'/sehzeit an');
+  await playbackReview(ctx);
+  const sample = JSON.parse(repo.getKv(key)!);
+  sample.last -= 600000;
+  repo.setKv(key,JSON.stringify(sample));
+  await playbackReview(ctx);
+  assert.ok(JSON.parse(repo.getKv(key)!).totals[sample.month] >= 600000);
+  await flow.handle(ctx,u,'/sehzeit aus');
+  assert.equal(repo.getKv(key),undefined);
+  repo.db.close();
+});
+
+test('recurring reports involve distinct users, morning and storage reports never delete',async () => {
+  const {ctx,repo,user,sent} = setup();
+  const admin = repo.createUser('987654321',{status:'active',role:'admin'});
+  const report = (user_id:number) => repo.createTicket({user_id,title:'Tonproblem',description:'Rauschen',category:'audio',severity:'low'});
+  report(user.id);
+  report(user.id);
+  await ticketReview(ctx);
+  await ctx.notify.flush();
+  assert.equal(sent.length,0);
+  report(repo.createUser('56789',{status:'active'}).id);
+  await ticketReview(ctx);
+  await ctx.notify.flush();
+  assert.match(sent[0],/2 Nutzer/);
+  const a = {...ctx,user:admin,isAdmin:true};
+  ctx.services.radarr = {ping:async () => ({ok:true}),queue:async () => [],allMovies:async () => [
+    {title:'Film',tmdbId:123,hasFile:true,movieFile:{size:1000}},
+    {title:'Film',tmdbId:123,hasFile:true,movieFile:{size:2000}}]} as never;
+  assert.match(String(await reports.run({report:'morning',days:90},a)),/Offene Tickets: 3/);
+  assert.match(JSON.stringify(await reports.run({report:'storage',days:90},a)),/"duplicates":\["Film"\]/);
+  repo.db.close();
+});
+
+test('episode audit finds missing German audio and zero-length files', async () => {
+  const {ctx,repo} = setup();
+  ctx.services.sonarr = {diskSpace:async () => [],queue:async () => [],health:async () => [],
+    allSeries:async () => [{id:1,title:'Serie'}],episodeFiles:async () => [{size:0,languages:[{name:'English'}]}]} as never;
+  await auditLibrary(ctx);
+  assert.equal(JSON.parse(repo.getKv('audit_result')!).count,2);
+  repo.db.close();
+});
 
 test('failed WhatsApp delivery survives restart, simultaneous retries send once', async () => {
   const { file,repo,user,ctx,sent } = setup();
@@ -132,13 +435,10 @@ test('media audit detects storage, queue, missing files and audio without mutati
   repo.db.close();
 });
 
-test('Hermes fixed waits for the file and only then closes the ticket', async () => {
+test('Repair waits for the file and only then closes the ticket', async () => {
   const { ctx, repo, user, sent } = setup();
   const ticket = repo.createTicket({ user_id:user.id, title:'Film', description:'Fehler', severity:'high', category:'playback' });
   repo.addWatch({ user_id:user.id, ticket_id:ticket.id, kind:'radarr_movie', ref:{movieId:5}, label:'Film' });
-  repo.createHandoff({ticket_id:ticket.id,kind:'ticket',token_hash:createHash('sha256').update('test').digest('hex'),summary:'Film'});
-  const result = await hermesCallback(ctx, 'Bearer test', {status:'fixed',message:'Fertig'});
-  assert.equal(result.recheck,true);
   assert.notEqual(repo.getTicket(ticket.id)?.status,'resolved');
   assert.equal(sent.length,0);
   let hasFile = false;

@@ -12,11 +12,19 @@ import { userTools } from '../agent/userTools.js';
 import { adminTools } from '../agent/adminTools.js';
 import { toSpec } from '../agent/tool.js';
 import { createProvider } from '../llm/index.js';
+import { readInfra, requestRestart } from '../notifier/infra.js';
 
 export function registerOperations(api: Hono, app: App, profiles: LlmProviders, configFor: (id: string) => Config) {
   const { repo, ctx, poller, settings } = app;
   const portable = () => settings.view().filter(d => !d.readOnly && d.type !== 'secret' &&
     ['cleanup','notify','tuning','digest','abuse','autofix'].includes(d.group));
+  api.post('/operations/restart', async c => {
+    const body = z.object({name:z.string(),confirm:z.string()}).safeParse(await c.req.json());
+    if (!body.success || body.data.name!==body.data.confirm || !requestRestart(body.data.name))
+      return c.json({error:'Keine Freigabe, ungültige Bestätigung oder Auftrag ausstehend.'},409);
+    repo.logAction(null,null,'infra_requested',{container:body.data.name});
+    return c.json({queued:true});
+  });
   api.get('/operations', c => {
     const tasks: Operations['tasks'] = [];
     for (const u of repo.listUsers('pending')) tasks.push({ label: 'Freischaltung · ' + (u.display_name ?? u.push_name ?? u.wa_id), link: '/users/' + u.id });
@@ -32,6 +40,7 @@ export function registerOperations(api: Hono, app: App, profiles: LlmProviders, 
     const audit = repo.getKv('audit_result');
     return c.json({
       tasks, deliveries, jobs: poller.status(), audit: audit ? JSON.parse(audit) : undefined,
+      infra: readInfra(),
       backups: snapshots(ctx.config.dbFile).names, fallback: repo.getKv('fallback_provider') || '',
       providers: profiles.list().providers.filter(p => p.configured).map(({id,name,active}) => ({id,name,active})),
     } satisfies Operations);

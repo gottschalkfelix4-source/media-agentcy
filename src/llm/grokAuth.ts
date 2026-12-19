@@ -3,7 +3,7 @@ import path from 'node:path';
 import { LLMError } from './types.js';
 
 /**
- * Grok plan (SuperGrok / X Premium+) via xAI's OAuth device-code login (RFC 8628), the way Hermes Agent,
+ * Grok plan (SuperGrok / X Premium+) via xAI's OAuth device-code login (RFC 8628), the way
  * OpenClaw, OpenCode and other open-source agents sign in: the admin opens xAI's page, confirms the code
  * shown in the web UI, and we poll the token endpoint in the background. No loopback redirect, so it
  * works on a server without pasting addresses around.

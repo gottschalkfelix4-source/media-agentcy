@@ -320,6 +320,10 @@ export class SonarrClient extends ArrBase {
       }));
   }
 
+  async episodeFiles(seriesId: number) {
+    return this.api.get<ArrFile[]>('/episodefile', { seriesId });
+  }
+
   async queue(seriesId?: number) {
     const res = await this.api.get<{ records: QueueRecord[] }>('/queue', { pageSize: 1000, includeEpisode: true });
     return res.records.filter((q) => !seriesId || q.seriesId === seriesId).map(queueInfo);

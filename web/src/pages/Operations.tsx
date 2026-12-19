@@ -7,8 +7,9 @@ import { Link, useLocation } from '../router';
 
 const labels: Record<string,string> = {
   accounts:'Konten abgleichen', health:'Erreichbarkeit', 'request-sync':'Webanfragen abgleichen', 'bot-requests':'Bot-Anfragen',
-  seerr:'Jellyseerr', ombi:'Ombi', watches:'Reparaturen', hermes:'Hermes', 'stuck-requests':'Überfällige Anfragen',
+  seerr:'Jellyseerr', ombi:'Ombi', watches:'Reparaturen', infra:'Unraid und Docker', 'stuck-requests':'Überfällige Anfragen',
   cleanup:'Löschvorschläge', digest:'Wochenrückblick', follows:'Merklisten', audit:'Medienprüfung', backup:'Tagessicherung',
+  feedback:'Ticket-Rückfragen und Störungen', playback:'Wiedergabeprüfung', morning:'Admin-Tagesbericht',
   buffered:'Vorgemerkt', retry:'Wiederholung', sending:'Versand läuft', failed:'Fehlgeschlagen', sent:'Gesendet', cancelled:'Verworfen',
 };
 const date = (value: string | number) => new Date(value).toLocaleString('de-DE',{ dateStyle:'short',timeStyle:'short' });
@@ -17,7 +18,53 @@ export function useOperations() {
   return useQuery({ queryKey:['operations'], queryFn:() => api<Operations>('/operations'), refetchInterval:10000 });
 }
 
-const tabs = ['Aufgaben','Versand','Zeitplan','KI-Test','Sicherungen'];
+const tabs = ['Aufgaben','Unraid','Versand','Zeitplan','KI-Test','Sicherungen'];
+
+function Infra({data}:{data:Operations['infra']}) {
+  const [target,setTarget] = useState('');
+  const [confirm,setConfirm] = useState('');
+  const restart = useMutation({
+    mutationFn:() => api('/operations/restart',{body:{name:target,confirm}}),
+    onSuccess:() => { setTarget(''); setConfirm(''); toast('Neustart angefordert. Ergebnis nach der nächsten Host-Prüfung.'); },
+    onError:toastError,
+  });
+  if (!data) return <Card title="Unraid">Noch keine Messung. Prüfe den Host-Monitor und den Aufgabenplan auf Unraid.</Card>;
+  const modes:Record<string,string> = {observe:'Nur beobachten',manual:'Manuell',auto:'Automatisch'};
+  const logs:Record<string,string> = {memory:'RAM',disk:'Datenträger',network:'Netzwerk',permissions:'Zugriff',other:'Sonstige'};
+  const results:Record<string,string> = {verified:'Neustart bestätigt',failed:'Nachprüfung fehlgeschlagen',limited:'Limit erreicht',skipped:'Übersprungen',recovered:'Wieder erreichbar'};
+  return <>
+    <Card title="Unraid und Docker">
+      <p className="text-fg-3">Letzte Messung · {date(data.at)}</p>
+      {data.issues.map(i => <p key={i} className="mt-2 font-semibold">{i}</p>)}
+      <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+        {[{name:'CPU',busy:data.cpu},{name:'RAM',busy:data.ram},...data.gpu].map(x =>
+          <div key={x.name}>{x.name}<strong className="block text-xl">{x.busy===null?'–':x.busy.toFixed(1)+' %'}</strong></div>)}
+      </div>
+    </Card>
+    <Card title="Dienste und Verbindungen">
+      <p className="text-fg-3">HTTP aus dem Bot-Netz · Fehler aus den letzten 5 Minuten. Automatik ab {data.threshold} Fehlprüfungen, mindestens {data.cooldown} Minuten Abstand, höchstens {data.max} Neustarts je Dienst in 24 Stunden.</p>
+      {data.containers.map(c => <div key={c.name} className={row}>
+        <div>
+          <strong>{c.name}</strong> · {c.state} · {c.health==='none'?'kein Docker-Healthcheck':c.health} · {c.http?'HTTP '+c.http:'keine Antwort'}
+          <p>CPU {c.cpu ?? '–'} · RAM {c.memory ?? '–'} · {c.failures} Fehlprüfungen</p>
+          <p className="text-fg-3">{c.logs ? Object.entries(c.logs).map(([k,v])=>logs[k]+' '+v).join(' · ') : 'Protokoll nicht verfügbar'}</p>
+          {c.result && <strong>{results[c.result]}</strong>}
+        </div>
+        <span>{modes[c.mode]}</span>
+        {c.mode!=='observe' && !data.stale && c.state==='running' && (target===c.name ?
+          <div className="flex flex-wrap gap-2"><Input value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder={c.name+' zur Bestätigung eingeben'}/>
+            <Button disabled={confirm!==target || restart.isPending} onClick={()=>restart.mutate()}>Neustart bestätigen</Button>
+            <Button onClick={()=>setTarget('')}>Abbrechen</Button></div> :
+          <Button size="sm" onClick={()=>{setTarget(c.name);setConfirm('');}}>Neu starten</Button>)}
+      </div>)}
+    </Card>
+    <Card title="Datenträger und Cache">
+      {data.storage.map(s => <div key={s.mount} className={row}><strong>{s.mount}</strong>
+        <span>{(s.freeKiB/1048576).toFixed(1)} GiB frei · {(100*s.freeKiB/s.totalKiB).toFixed(1)} %</span></div>)}
+      {data.disks.map(d => <div key={d.name} className={row}>{d.name} · {d.status}<span>{d.temp && d.temp!=='*'?d.temp+' °C':'–'} · {d.numErrors ?? '–'} Fehler</span></div>)}
+    </Card>
+  </>;
+}
 
 function Lab({ providers }: Pick<Operations,'providers'>) {
   const [admin,setAdmin] = useState(false);
@@ -76,6 +123,7 @@ export function OperationsPage() {
         className={'shrink-0 border-b-2 px-1 pb-3 font-medium ' + (tab===name?'border-accent text-accent-text':'border-transparent text-fg-2 hover:text-fg')}>{name}</Link>)}
     </nav>
     <div className="space-y-5 text-sm">
+      {tab==='Unraid' && <Infra data={d.infra}/>}
       {tab==='Aufgaben' && <>
         <Card title="Handlungsbedarf">
           {!d.tasks.length && !deliveries.length && <p>Keine offenen Aufgaben.</p>}

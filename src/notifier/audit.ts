@@ -25,10 +25,34 @@ export async function auditLibrary(ctx: AppContext) {
   }
   if (sonarr) {
     try {
-      for (const s of await sonarr.allSeries()) {
+      const shows = await sonarr.allSeries();
+      for (const s of shows) {
         if (s.monitored && s.statistics && s.statistics.episodeFileCount < s.statistics.episodeCount)
           findings.push('Fehlende Episoden · ' + s.title);
       }
+      const previous = new Map<number,string[]>(JSON.parse(ctx.repo.getKv('episode_checks') ?? '[]'));
+      const ids = new Set(shows.map(s => s.id));
+      for (const id of previous.keys()) if (!ids.has(id)) previous.delete(id);
+      const start = Number(ctx.repo.getKv('series_cursor') ?? 0) % (shows.length || 1);
+      for (const s of shows.slice(start,start+4)) {
+        const files = await sonarr.episodeFiles(s.id);
+        const issues: string[] = [];
+        const empty = files.filter(f => f.size === 0).length;
+        const audio = files.filter(f => f.languages?.length && !f.languages.some(l => /german|deutsch/i.test(l.name))).length;
+        if (empty) issues.push('Leere Folgendateien · ' + s.title + ' · ' + empty);
+        if (audio) issues.push('Deutschen Ton prüfen · ' + s.title + ' · ' + audio + ' Folgen');
+        if (ctx.config.MEDIA_CHECK_ROOT) {
+          for (const file of files.slice(0,5)) if (file.path) {
+            const result = await checkFile(ctx.config.MEDIA_CHECK_ROOT,file.path);
+            if (result) issues.push(result + ' · ' + s.title);
+          }
+        }
+        if (issues.length) previous.set(s.id,issues);
+        else previous.delete(s.id);
+      }
+      ctx.repo.setKv('series_cursor',String(start+4 >= shows.length ? 0 : start+4));
+      ctx.repo.setKv('episode_checks',JSON.stringify([...previous]));
+      findings.push(...[...previous.values()].flat());
     } catch { errors.push('Sonarr · Serienprüfung fehlgeschlagen'); }
   }
   if (radarr) {

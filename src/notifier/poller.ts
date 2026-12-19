@@ -2,7 +2,8 @@ import { syncAccounts } from '../server/userImport.js';
 import { dailyBackup } from '../db/backups.js';
 import { checkFollows } from '../agent/discovery.js';
 import { auditLibrary } from './audit.js';
-import { handToHermes, hermesAuto, checkStaleHandoffs } from '../agent/hermes.js';
+import { morning, playbackReview, ticketReview } from './support.js';
+import { reviewInfra } from './infra.js';
 import { notifyAdmins, userLabel, type AppContext } from '../agent/context.js';
 import type { BotRequest, Watch } from '../db/repo.js';
 import { normalizeTitle } from '../integrations/http.js';
@@ -40,13 +41,16 @@ export class Poller {
     const interval = Math.max(1, this.ctx.config.NOTIFY_POLL_MINUTES);
     return [
       ['health', 1, 'health', () => checkDisruptions(this.ctx)],
+      ['infra', 0.5, 'infra', async () => reviewInfra(this.ctx)],
+      ['feedback', 15, 'support', () => ticketReview(this.ctx)],
+      ['playback', 10, 'support', () => playbackReview(this.ctx)],
+      ['morning', 15, 'support', () => morning(this.ctx)],
       ...(this.ctx.config.ACCOUNT_SYNC ? [['accounts', 360, 'requests', () => syncAccounts(this.ctx, true)] as Job] : []),
       ['request-sync', interval, 'requests', () => this.syncRequests()],
       ['bot-requests', interval, 'requests', () => this.checkBotRequests()],
       ['seerr', interval, 'requests', () => this.checkSeerr()],
       ['ombi', interval, 'requests', () => this.checkOmbi()],
       ['watches', 2, 'repair', () => this.checkWatches()],
-      ['hermes', 5, 'repair', () => checkStaleHandoffs(this.ctx)],
       ['stuck-requests', 360, 'requests', () => this.stuckRequests()],
       ['cleanup', 60, 'library', () => checkCleanupOffers(this.ctx, (u, e, t) => this.notify(u, 'cleanup:' + e, e, t, { dedupe: 'once' }))],
       ['digest', 15, 'library', () => maybeSendDigest(this.ctx)],
@@ -310,9 +314,6 @@ export class Poller {
         repo.closeWatch(w.id);
         if (w.ticket_id) {
           repo.updateTicket(w.ticket_id, { status: 'escalated' });
-          const ticket = repo.getTicket(w.ticket_id);
-          if (ticket && hermesAuto(this.ctx.config, ticket.severity) && !repo.handoffsForTicket(ticket.id).length)
-            await handToHermes(this.ctx, { ticket, note: 'Auto-Fix nach 72 Stunden ohne bestätigte Datei.' });
         }
         const user = repo.getUser(w.user_id);
         await notifyAdmins(

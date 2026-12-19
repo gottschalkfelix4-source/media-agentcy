@@ -1,10 +1,11 @@
 import type { AppContext, Notifier, UserNotice } from '../agent/context.js';
 import { normalizeTitle } from '../integrations/http.js';
+import { quietUntil } from '../messaging/selfService.js';
 
 /**
  * Central path for notifications to users.
  *
- * All sources (poller, Hermes, ticket updates, ...) report facts through `notify` with a stable key.
+ * All sources (poller, ticket updates, ...) report facts through `notify` with a stable key.
  * The notifier:
  * - drops facts that were already reported (dedupe key, persisted in the `notified` table),
  * - collects notices for the same user for a short moment and sends one message instead of several,
@@ -30,7 +31,7 @@ export function availabilityKey(title?: string | null, tmdbId?: number | null, m
   return normalized ? `${prefix}:${normalized}` : `${prefix}:tmdb:${tmdbId ?? 'unknown'}`;
 }
 
-/** Key for the final message about a ticket, so Hermes and the web UI can't both send one. */
+/** Key for the final message about a ticket, so the poller and the web UI can't both send one. */
 export const ticketFinalKey = (ticketId: number) => `ticket:${ticketId}:final`;
 
 interface Delivery {
@@ -172,6 +173,11 @@ export class NotificationCenter implements Notifier {
       .run(status, Date.now(), row.id);
     if (!user || user.status !== 'active' || user.wa_id !== row.recipient) { finish('cancelled'); return; }
     const batch: BufferedNotice[] = JSON.parse(row.payload);
+    const due = quietUntil(repo.getKv('quiet:' + user.id));
+    if (due && batch.some(n => n.event !== undefined)) {
+      db.prepare("UPDATE outbox SET status='retry', attempts=attempts-1, due=? WHERE id=?").run(due, row.id);
+      return;
+    }
     let text: string | undefined;
     try {
       if (row.mode === 'template') {

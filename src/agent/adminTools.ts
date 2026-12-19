@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { reports, solutions } from '../notifier/support.js';
+import { infraReport } from '../notifier/infra.js';
+import { setup, viewing, subtitles, suggestions, languages } from './companion.js';
 import type { User } from '../db/repo.js';
 import { pingAll } from '../integrations/index.js';
 import { limitStatus, resetLimits } from './abuse.js';
 import { userLabel } from './context.js';
 import { isEmail, onboardOnApproval, onboardSilo, onboardUser, type OnboardResult } from './onboarding.js';
-import { handToHermes, hermesAuto, hermesEnabled } from './hermes.js';
 import { getOutage, setMaintenance } from '../notifier/outage.js';
 import { collectNew, digestRecipients, digestText, sendDigest } from '../notifier/digest.js';
 import { decideCleanup, listCleanupOffers } from './cleanupTools.js';
@@ -268,7 +270,7 @@ const listMediaAccounts = defineTool({
 const createTicket = defineTool({
   name: 'create_ticket',
   description:
-    'Legt ein neues Ticket an, z. B. wenn der Admin ein Problem selbst bemerkt oder für einen Nutzer festhalten will. Ohne user läuft es auf den Admin. Ab der eingestellten Schwere bekommt Hermes es automatisch (falls eingerichtet).',
+    'Legt ein neues Ticket an, z. B. wenn der Admin ein Problem selbst bemerkt oder für einen Nutzer festhalten will. Ohne user läuft es auf den Admin.',
   schema: z.object({
     title: z.string().describe('Kurzer Titel, z. B. "Jellyfin: TV-Streaming bricht ab"'),
     description: z.string().describe('Was genau los ist, inkl. Gerät/App/Fehlermeldung, falls bekannt'),
@@ -283,18 +285,12 @@ const createTicket = defineTool({
         episode: z.number().int().optional(),
       })
       .optional(),
-    hermes: z.boolean().optional().describe('An Hermes übergeben. Leer = automatisch je nach Schwere'),
   }),
-  async run({ title, description, category, severity, user, media, hermes }, ctx) {
+  async run({ title, description, category, severity, user, media }, ctx) {
     const owner = user ? resolveUser(ctx, user) : ctx.user;
     const t = ctx.repo.createTicket({ user_id: owner.id, title, description, category, severity, media_ref: media });
     ctx.repo.appendTicketAction(t.id, 'admin_created', 'Vom Admin angelegt');
-    const toHermes = hermes ?? hermesAuto(ctx.config, severity);
-    if (!toHermes) return { ticketId: t.id, for: userLabel(owner), status: t.status };
-    if (!hermesEnabled(ctx.config)) return { ticketId: t.id, for: userLabel(owner), status: t.status, hermes: 'Hermes ist nicht eingerichtet' };
-    const r = await handToHermes(ctx, { ticket: ctx.repo.getTicket(t.id)! });
-    if (r.ok) ctx.repo.updateTicket(t.id, { status: 'escalated' });
-    return { ticketId: t.id, for: userLabel(owner), status: r.ok ? 'escalated' : t.status, hermes: r.ok ? 'übergeben' : `fehlgeschlagen: ${r.error}` };
+    return { ticketId:t.id, for:userLabel(owner), status:t.status };
   },
 });
 
@@ -373,24 +369,6 @@ const resolveTicket = defineTool({
   },
 });
 
-const handToHermesTool = defineTool({
-  name: 'hand_to_hermes',
-  description:
-    'Gibt ein Ticket an den Hermes Agent des Admins weiter: Hermes sucht die Ursache, repariert und meldet sich zurück; der Nutzer bekommt dann automatisch Bescheid. Für Tickets, die nicht schon automatisch übergeben wurden.',
-  schema: z.object({
-    ticketId: z.number().int(),
-    note: z.string().optional().describe('Hinweis des Admins an Hermes, z. B. Vermutung oder was er nicht anfassen soll'),
-  }),
-  async run({ ticketId, note }, ctx) {
-    const t = ctx.repo.getTicket(ticketId);
-    if (!t) throw new ToolError('Ticket nicht gefunden');
-    if (t.status === 'resolved' || t.status === 'closed') throw new ToolError('Ticket ist schon erledigt.');
-    const r = await handToHermes(ctx, { ticket: t, note });
-    if (!r.ok) throw new ToolError(r.error);
-    if (t.status !== 'escalated') ctx.repo.updateTicket(t.id, { status: 'escalated' });
-    return { ok: true, note: 'Hermes hat das Ticket. Du meldest dem Admin sein Ergebnis, sobald es kommt (passiert automatisch).' };
-  },
-});
 
 const messageUser = defineTool({
   name: 'message_user',
@@ -494,6 +472,8 @@ const serverActivity = defineTool({
 });
 
 export const adminTools: Tool[] = [
+  infraReport,
+  reports, solutions, setup, viewing, subtitles, suggestions, languages,
   createJellyfinAccount,
   createSiloAccountAdmin,
   setMaintenanceTool,
@@ -522,7 +502,6 @@ export const adminTools: Tool[] = [
   ticketDetails,
   updateTicket,
   resolveTicket,
-  handToHermesTool,
   messageUser,
   broadcast,
   rememberAboutUser,

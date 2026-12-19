@@ -71,6 +71,7 @@ const schema = z.object({
   SILO_URL: url,
   SILO_API_KEY: optStr,
   SILO_PUBLIC_URL: url,
+  SILO_ITEM_URL: optStr,
   SEERR_URL: url,
   SEERR_API_KEY: optStr,
   SEERR_PUBLIC_URL: url,
@@ -78,6 +79,8 @@ const schema = z.object({
   OMBI_API_KEY: optStr,
   SONARR_URL: url,
   SONARR_API_KEY: optStr,
+  BAZARR_URL: url,
+  BAZARR_API_KEY: optStr,
   RADARR_URL: url,
   RADARR_API_KEY: optStr,
 
@@ -92,6 +95,9 @@ const schema = z.object({
   ADMIN_NOTIFY_AUTOFIX: bool(true),
   STUCK_REQUEST_DAYS: int(3),
   ACCOUNT_SYNC: bool(false),
+  MORNING_HOUR: int(8),
+  SUPPORT_FOLLOWUP: bool(true),
+  PLAYBACK_REVIEW: bool(true),
   MEDIA_CHECK_ROOT: optStr,
   CLEANUP_GRACE: bool(false),
   CLEANUP_PROTECTED: z.string().default(''),
@@ -99,13 +105,6 @@ const schema = z.object({
   CLEANUP_OFFERS: bool(true),
   CLEANUP_AFTER_DAYS: int(7),
   OUTAGE_DETECTION: bool(true),
-
-  HERMES_WEBHOOK_URL: url,
-  HERMES_WEBHOOK_SECRET: optStr,
-  HERMES_CALLBACK_URL: url,
-  HERMES_MIN_SEVERITY: z.enum(['low', 'normal', 'high', 'critical']).default('high'),
-  HERMES_OUTAGES: bool(true),
-  HERMES_TIMEOUT_HOURS: int(6),
 
   NOTIFY_POLL_MINUTES: int(5),
   NOTIFY_STYLE: z.enum(['ai', 'template']).default('ai'),
@@ -190,10 +189,18 @@ export function buildConfig(source: Record<string, string | undefined>): { ok: t
   if (c.llm.provider === 'custom' && !c.llm.baseUrl) {
     return { ok: false, error: 'LLM_PROVIDER=custom braucht LLM_BASE_URL (OpenAI-kompatibler Endpoint, z.B. http://ollama:11434/v1)' };
   }
-  for (const k of ['DEBOUNCE_MS', 'HISTORY_LIMIT', 'SUMMARIZE_AFTER', 'MAX_TOOL_ROUNDS', 'MAX_TOOL_ROUNDS_ADMIN', 'REQUESTS_PER_DAY', 'MESSAGES_PER_DAY', 'TOKENS_PER_DAY', 'MAX_MESSAGE_CHARS', 'OFF_TOPIC_LIMIT', 'NOTIFY_POLL_MINUTES', 'NOTIFY_COALESCE_MS', 'AUTOFIX_MAX_REPLACEMENTS_PER_DAY', 'STUCK_REQUEST_DAYS', 'CLEANUP_AFTER_DAYS', 'DIGEST_HOUR', 'VOICE_MAX_SECONDS', 'HERMES_TIMEOUT_HOURS'] as const) {
+  for (const k of ['DEBOUNCE_MS', 'HISTORY_LIMIT', 'SUMMARIZE_AFTER', 'MAX_TOOL_ROUNDS', 'MAX_TOOL_ROUNDS_ADMIN', 'REQUESTS_PER_DAY', 'MESSAGES_PER_DAY', 'TOKENS_PER_DAY', 'MAX_MESSAGE_CHARS', 'OFF_TOPIC_LIMIT', 'NOTIFY_POLL_MINUTES', 'NOTIFY_COALESCE_MS', 'AUTOFIX_MAX_REPLACEMENTS_PER_DAY', 'STUCK_REQUEST_DAYS', 'CLEANUP_AFTER_DAYS', 'DIGEST_HOUR', 'VOICE_MAX_SECONDS'] as const) {
     if (!Number.isFinite(c[k]) || c[k] < 0) return { ok: false, error: `${k} muss eine Zahl ≥ 0 sein` };
   }
   if (c.DIGEST_HOUR > 23) return { ok: false, error: 'DIGEST_HOUR muss zwischen 0 und 23 liegen' };
+  if (!Number.isInteger(c.MORNING_HOUR) || c.MORNING_HOUR < -1 || c.MORNING_HOUR > 23)
+    return { ok:false, error:'MORNING_HOUR muss zwischen -1 und 23 liegen' };
+  if (c.SILO_ITEM_URL) {
+    const item = URL.parse(c.SILO_ITEM_URL);
+    if (!item || !c.SILO_ITEM_URL.includes('{id}') || !c.SILO_PUBLIC_URL || item.origin !== URL.parse(c.SILO_PUBLIC_URL)?.origin ||
+        !/^https?:$/.test(item.protocol) || item.username || item.password || /token|api[_-]?key|password/i.test(item.href))
+      return {ok:false,error:'SILO_ITEM_URL braucht {id} und die öffentliche Silo-Adresse ohne Zugangsdaten.'};
+  }
   if (c.LLM_TEMPERATURE !== undefined && !(Number.isFinite(c.LLM_TEMPERATURE) && c.LLM_TEMPERATURE >= 0 && c.LLM_TEMPERATURE <= 2)) {
     return { ok: false, error: 'LLM_TEMPERATURE muss eine Zahl zwischen 0 und 2 sein' };
   }

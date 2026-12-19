@@ -1,4 +1,6 @@
 import { discovery, recommendations } from './discovery.js';
+import { setup, viewing, subtitles, suggestions, languages } from './companion.js';
+import { solutions } from '../notifier/support.js';
 import { z } from 'zod';
 import { pingAll } from '../integrations/index.js';
 import { MEDIA_STATUS, REQUEST_STATUS } from '../integrations/seerr.js';
@@ -6,7 +8,6 @@ import { titleScore } from '../integrations/http.js';
 import { collectNew } from '../notifier/digest.js';
 import { notifyAdmins, userLabel } from './context.js';
 import { offTopic } from './abuse.js';
-import { handToHermes, hermesAuto } from './hermes.js';
 import { answerCleanup } from './cleanupTools.js';
 import { isEmail, MAX_SILO_ATTEMPTS_PER_DAY, onboardSilo, siloAccountPending } from './onboarding.js';
 import { checkRequest, requestFix } from './requestTools.js';
@@ -213,9 +214,17 @@ export const checkLibrary = defineTool({
   async run({ query }, ctx) {
     const { jellyfin, plex, silo } = ctx.services;
     return {
-      jellyfin: jellyfin ? await safe(() => jellyfin.search(query)) : 'nicht konfiguriert',
+      jellyfin: jellyfin ? await safe(() => jellyfin.search(query, undefined, 8, ctx.user.jellyfin_user_id ?? undefined)) : 'nicht konfiguriert',
       plex: plex ? await safe(() => plex.search(query)) : 'nicht konfiguriert',
-      silo: silo ? await safe(() => silo.search(query)) : 'nicht konfiguriert',
+      silo: silo ? await safe(async () => (await silo.search(query)).map(item => {
+        const pattern = ctx.config.SILO_ITEM_URL;
+        if (!pattern?.includes('{id}') || !silo.publicUrl) return item;
+        const link = URL.parse(pattern.replaceAll('{id}', encodeURIComponent(item.id)));
+        if (!link || link.origin !== URL.parse(silo.publicUrl)?.origin || !/^https?:$/.test(link.protocol)
+          || link.username || link.password || /token|api[_-]?key|password/i.test(link.href)) return item;
+        return { ...item, link:link.href };
+      })) : 'nicht konfiguriert',
+      siloServer: silo?.publicUrl,
     };
   },
 });
@@ -382,7 +391,7 @@ export const checkDownloads = defineTool({
 export const fixMedia = defineTool({
   name: 'fix_media',
   description: `Behebt Medienprobleme automatisch. IDs vorher per diagnose_media/check_library holen.
-- replace_file: aktuelle Datei löschen und neue Version suchen (defekte Datei, Abbrüche, falsche Sprache, Ton asynchron, sehr schlechte Qualität). Nur EINMAL pro Ticket.
+- replace_file: aktuelle Datei löschen und neue Version suchen (defekte Datei, Abbrüche, Ton asynchron, sehr schlechte Qualität). Nur EINMAL pro Ticket. Bei Sprachwünschen ausschließlich audio_tracks verwenden.
 - search_missing: fehlende Datei/Folgen suchen lassen.
 - rescan: Radarr/Sonarr + Mediaserver-Bibliothek neu einlesen (Titel fehlt in App obwohl Datei da).
 - refresh_metadata: Metadaten/Poster in Jellyfin/Plex/Silo neu laden (falsches Bild/Titel/Beschreibung).
@@ -573,24 +582,15 @@ export const escalateToAdmin = defineTool({
     }
     ctx.repo.updateTicket(ticket.id, { status: 'escalated', severity: a.severity, diagnosis: a.diagnosis });
     ctx.repo.appendTicketAction(ticket.id, 'escalated', a.triedSoFar);
-    const hermes = hermesAuto(ctx.config, a.severity) ? await handToHermes(ctx, { ticket: ctx.repo.getTicket(ticket.id)! }) : undefined;
     // Autonomous mode: minor cases only land as a ticket in the web UI instead of a WhatsApp ping.
     if (!ctx.isAdmin && ctx.config.AUTONOMY === 'autonomous' && a.severity === 'low' && !a.needsHuman) {
       return { ok: true, ticketId: ticket.id, note: `Als Ticket für ${ctx.config.ADMIN_NAME} vermerkt (keine Eilmeldung). Sag dem Nutzer ehrlich, dass sich jemand darum kümmert, aber nicht sofort.` };
     }
     const icon = { low: 'ℹ️', normal: '⚠️', high: '🚨', critical: '🔥' }[a.severity];
-    const hermesLine = !hermes ? '' : hermes.ok ? '\n\n🤖 An Hermes übergeben – ich melde mich mit seinem Ergebnis.' : `\n\n⚠️ Übergabe an Hermes fehlgeschlagen: ${hermes.error}`;
     await notifyAdmins(
       ctx,
-      `${icon} *Ticket #${ticket.id}* (${a.severity}) von ${userLabel(ctx.user)}\n\n*Problem:* ${a.summary}\n*Diagnose:* ${a.diagnosis}\n*Versucht:* ${a.triedSoFar}${hermesLine}\n\nAntworte mir hier, um es zu besprechen oder dem Nutzer etwas auszurichten.`,
+      `${icon} *Ticket #${ticket.id}* (${a.severity}) von ${userLabel(ctx.user)}\n\n*Problem:* ${a.summary}\n*Diagnose:* ${a.diagnosis}\n*Versucht:* ${a.triedSoFar}\n\nAntworte mir hier, um es zu besprechen oder dem Nutzer etwas auszurichten.`,
     );
-    if (hermes?.ok) {
-      return {
-        ok: true,
-        ticketId: ticket.id,
-        note: 'Admin ist informiert und die Technik schaut sich das jetzt direkt an. Sag dem Nutzer, dass sich jemand darum kümmert und er automatisch Bescheid bekommt, sobald es behoben ist.',
-      };
-    }
     return { ok: true, ticketId: ticket.id, note: 'Admin ist informiert.' };
   },
 });
@@ -720,6 +720,7 @@ export const serviceStatus = defineTool({
 });
 
 export const userTools: Tool[] = [
+  setup, viewing, subtitles, suggestions, solutions, languages,
   discovery, recommendations,
   searchMedia,
   confirmMedia,

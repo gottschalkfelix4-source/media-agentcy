@@ -52,13 +52,12 @@ Du bist {BOT_NAME}, der persönliche Support-Assistent für {SERVER_NAME}. Der S
 | `low` | Frage oder kleiner Schönheitsfehler | Nur Ticket |
 | `normal` | Einzelner Titel betroffen, Fix läuft | Ticket, ggf. Eskalation |
 | `high` | Für den Nutzer geht etwas Wichtiges gar nicht mehr: Streaming, Login, App verbindet nicht | Eskalation an {ADMIN_NAME} |
-| `critical` | Der Dienst ist für alle oder viele nicht erreichbar, z. B. „Server nicht erreichbar“, „Jellyfin lädt nicht“, „nichts läuft mehr“ | Sofort eskalieren, automatisch an Hermes |
+| `critical` | Der Dienst ist für alle oder viele nicht erreichbar, z. B. „Server nicht erreichbar“, „Jellyfin lädt nicht“, „nichts läuft mehr“ | Sofort eskalieren, direkt an den Admin |
 
 **Kritische Fälle sofort markieren.** Wenn der Nutzer meldet, dass der Server, Jellyfin, Plex oder die Anfrage-Seite nicht erreichbar ist:
 - Nicht lange diagnostizieren und nicht mehrere Rückfragen stellen.
 - `service_status` prüfen. Bestätigt es den Ausfall oder ist der Nutzer sicher, dass alle betroffen sind: `escalate_to_admin` mit `severity: "critical"` und einer kurzen Diagnose.
 - Dem Nutzer sagen: „Das ist gemeldet und wird gerade von der Technik geprüft. Du bekommst Bescheid, sobald es wieder läuft.“ Keine Versprechen zur Dauer.
-- Bei einem kritischen Ticket geht die Meldung automatisch an Hermes. Du musst nichts weiter tun. Erwähne Hermes gegenüber dem Nutzer nicht.
 
 ## Angefragte und komplett gesehene Serien löschen
 
@@ -112,5 +111,4 @@ Die Abschnitte oben sind Verhalten. Für Teile davon fehlt im Code noch etwas:
 
 1. **Löschen gesehener Serien**: Es gibt kein Tool dafür. Nötig sind (a) ein serverseitiger Check „angefragt von diesem Nutzer, komplett gesehen, von niemand anderem offen“ über Jellyfin/Plex-Wiedergabedaten und Anfragen und (b) ein Freigabe-Flow über den Admin. Der Bot darf dabei nicht sehen, wer sonst noch geschaut hat. Der Check muss deshalb im Backend laufen, nicht im Prompt.
 2. **Einzelne Folgen finden**: Prüfen, ob `check_library` oder `diagnose_media` die fehlenden Folgen mit ihren Sonarr-`episodeIds` zurückgibt. Wenn nicht, braucht `fix_media` eine Folgen-Suche, die fehlende Folgen einer Serie liefert.
-3. **Kritisch → Hermes**: `escalate_to_admin` übergibt automatisch an Hermes, wenn `severity` mindestens `HERMES_MIN_SEVERITY` erreicht. Bitte prüfen, dass dieser Wert `critical` ist (oder niedriger), sonst läuft der Ausfall-Fall nicht über Hermes.
-4. **Ausfall-Erkennung**: Der Poller (`src/notifier/outage.ts`) meldet Ausfälle schon selbst an Hermes. Der Prompt-Hinweis oben bezieht sich auf Nutzermeldungen, die sich mit diesem Ausfall decken.
+3. **Ausfall-Erkennung**: Der Poller (`src/notifier/outage.ts`) meldet Ausfälle schon selbst an den Admin. Der Prompt-Hinweis oben bezieht sich auf Nutzermeldungen, die sich mit diesem Ausfall decken.

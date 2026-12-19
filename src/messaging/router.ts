@@ -8,6 +8,8 @@ import { serverName } from '../agent/serverName.js';
 import type { ImageInput } from '../llm/index.js';
 import { disruptionNotice } from '../notifier/outage.js';
 import { sttConfig, transcribe } from '../llm/transcribe.js';
+import { PasswordReset } from './passwordReset.js';
+import { SelfService } from './selfService.js';
 
 export interface IncomingMessage {
   /** Phone number digits, or "lid:<id>" when the number is unknown. */
@@ -46,6 +48,8 @@ export interface ConversationRuntime {
  * per user.
  */
 export class Router {
+  private readonly passwords = new PasswordReset();
+  private readonly selfService = new SelfService();
   private pending = new Map<number, Pending>();
   private chains = new Map<number, Promise<void>>();
   private runtime = new Map<number, ConversationRuntime>();
@@ -62,6 +66,12 @@ export class Router {
     const isAdminNumber = config.ADMIN_NUMBERS.includes(msg.waId);
     let user = repo.getUserByWaId(msg.waId);
     const isNew = !user;
+
+    if (/^\/beitreten\b/i.test(msg.text.trim())) {
+      if (msg.jid && !msg.audio && !msg.images?.length && !isAdminNumber)
+        await this.selfService.invite(this.ctx, msg.waId, msg.jid, msg.text.trim(), msg.pushName);
+      return;
+    }
 
     if (!user) {
       if (!isAdminNumber && config.UNKNOWN_USER_POLICY === 'ignore') {
@@ -111,6 +121,20 @@ export class Router {
 
     if (isNew && user.role !== 'admin') {
       void notifyAdmins(this.ctx, `🆕 Neuer Nutzer (automatisch freigeschaltet): ${userLabel(user)}`);
+    }
+
+    if (/^\/(einladen|zugang|geräte|abmelden|ruhe|filmabend|gelöst|offen|sehzeit)(?:\s|$)/i.test(msg.text.trim())) {
+      if (!msg.jid || msg.audio || msg.images?.length) return this.send(user, 'Bitte als Text im privaten WhatsApp-Chat senden.');
+      return this.selfService.handle(this.ctx, user, msg.text);
+    }
+    const passwordCommand = this.passwords.command(user, msg.text);
+    if (passwordCommand) {
+      if (!msg.jid || msg.audio || msg.images?.length) {
+        await this.send(user, 'Bitte sende /passwort als Text im privaten WhatsApp-Chat.');
+        return;
+      }
+      await this.passwords.handle(this.ctx, user, passwordCommand);
+      return;
     }
 
     if (msg.audio) {
@@ -250,7 +274,17 @@ export class Router {
       case '/help':
         await this.send(
           user,
-          `Ich bin ${this.ctx.config.BOT_NAME} 🤖 Schreib mir einfach ganz normal, z.B.:\n- "Kannst du Dune 2 besorgen?"\n- "Bei The Office S3E5 hängt der Ton"\n- "Was ist mit meinen Anfragen?"\n\nBefehle: /verlauf an oder /verlauf aus (Empfehlungen), /reset (Verlauf leeren)${user.role === 'admin' ? ', /status (Dienste prüfen)' : ''}`,
+          [`Ich bin ${this.ctx.config.BOT_NAME} 🤖 Frag mich nach Filmen, neuen Folgen, deiner Merkliste und deinem Monatsrückblick. Bei Problemen kannst du mir einen Screenshot ohne Zugangsdaten senden.`,
+            '/zugang · Benutzername und Server',
+            '/passwort · Passwort zurücksetzen',
+            '/geräte jellyfin oder /geräte silo · Geräte verwalten',
+            '/filmabend neu Action,Drama · gemeinsam auswählen',
+            '/ruhe 22-8 oder /ruhe aus · automatische Nachrichten',
+            '/sehzeit an oder /sehzeit aus · geschätzte Jellyfin-Sehzeit',
+            '/verlauf an oder /verlauf aus · Empfehlungen',
+            '/reset · Gesprächsverlauf leeren',
+            ...(user.role === 'admin' ? ['/status · Dienste prüfen', '/einladen · einmalige Einladung erstellen'] : []),
+          ].join('\n'),
         );
         return true;
       case '/status':

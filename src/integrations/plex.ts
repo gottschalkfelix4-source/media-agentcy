@@ -48,7 +48,10 @@ export class PlexClient {
     const items = (res.MediaContainer.Hub ?? [])
       .filter((h) => ['movie', 'show', 'episode'].includes(h.type))
       .flatMap((h) => h.Metadata ?? []);
-    return items.map((m) => summarize(m));
+    const server = items.length ? await this.api.get<{ MediaContainer: { machineIdentifier: string } }>('/identity')
+      .then(r => r.MediaContainer.machineIdentifier).catch(() => undefined) : undefined;
+    return items.map((m) => ({ ...summarize(m), link: server && 'https://app.plex.tv/desktop/#!/server/'
+      + encodeURIComponent(server) + '/details?key=' + encodeURIComponent('/library/metadata/' + m.ratingKey) }));
   }
 
   async item(ratingKey: string) {
@@ -164,6 +167,7 @@ export class PlexClient {
         Metadata?: (PlexMetadata & {
           User?: { title?: string };
           Player?: { product?: string; title?: string; state?: string };
+          Session?: { bandwidth?: number };
           TranscodeSession?: { videoDecision?: string; audioDecision?: string };
         })[];
       };
@@ -175,6 +179,9 @@ export class PlexClient {
         title: [s.grandparentTitle, s.title].filter(Boolean).join(' - '),
         player: `${s.Player?.product ?? ''} ${s.Player?.title ?? ''}`.trim(),
         state: s.Player?.state,
+        bandwidthKbps: s.Session?.bandwidth,
+        videoCodec: s.Media?.[0]?.videoCodec,
+        audioCodec: s.Media?.[0]?.audioCodec,
         video: s.TranscodeSession?.videoDecision ?? 'direct play',
         audio: s.TranscodeSession?.audioDecision ?? 'direct play',
       }));

@@ -1,0 +1,33 @@
+{
+  "bot": "media-agentcy",
+  "failures": 3,
+  "cooldownMinutes": 60,
+  "maxPerDay": 2,
+  "targets": [
+    {
+      "name": "Jellyfin",
+      "url": "http://192.0.2.10:8096/",
+      "mode": "observe"
+    },
+    {
+      "name": "Silo",
+      "url": "http://192.0.2.10:8055/",
+      "mode": "observe"
+    },
+    {
+      "name": "Seerr",
+      "url": "http://192.0.2.10:5056/",
+      "mode": "observe"
+    },
+    {
+      "name": "MediaCraft",
+      "url": "http://192.0.2.10:7979/",
+      "mode": "observe"
+    },
+    {
+      "name": "Optimizarr",
+      "url": "http://192.0.2.10:8474/",
+      "mode": "observe"
+    }
+  ]
+}

@@ -72,6 +72,93 @@ test('wrong password is rejected, correct one sets a session cookie', async () =
   assert.equal((await req('GET', '/auth/me')).json.authenticated, true);
 });
 
+test('Unraid connection stays private, tests read only and binds restarts to confirmed running IDs',async t => {
+  const {createServer} = await import('node:http');
+  const key = 'private-test-key-123';
+  const target = {name:'Jellyfin',id:'local:abc'};
+  const item = {id:target.id,names:['/Jellyfin'],state:'RUNNING',status:'Up 3 hours'};
+  const self = {id:'local:bot',names:['/media-agentcy'],state:'RUNNING',status:'Up'};
+  let restarts = 0, reads = 0, redirects = 0;
+  const server = createServer(async (r,s)=>{
+    if (r.url!=='/graphql') { redirects++; s.writeHead(400).end(); return; }
+    if (r.headers['x-api-key']==='redirect') {
+      s.writeHead(307,{location:'/sink'}).end();
+      return;
+    }
+    if (r.headers['x-api-key']!==key) {
+      s.end(JSON.stringify({errors:[{message:'Forbidden '+r.headers['x-api-key']}]}));
+      return;
+    }
+    let raw = '';
+    for await (const chunk of r) raw += chunk;
+    const body = JSON.parse(raw);
+    if (body.query.includes('mutation')) {
+      restarts++;
+      assert.match(body.query,/restart\(id: \$id\)/);
+      assert.equal(body.variables.id,target.id);
+      s.end(JSON.stringify({data:{docker:{restart:{id:target.id}}}}));
+    } else {
+      reads++;
+      s.end(JSON.stringify({data:{docker:{containers:[item,self]}}}));
+    }
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{server.closeAllConnections();server.close();app.repo.deleteKv('unraid:connection');});
+  const port = (server.address() as {port:number}).port;
+  const url = 'http://127.0.0.1:'+port;
+  const draft = {url,key,revision:'',save:false};
+  const post = (path:string,body:unknown)=>req('POST','/unraid/'+path,body);
+  const read = async ()=>(await req('GET','/unraid')).json;
+  assert.equal((await web.request('/api/unraid')).status,401);
+  assert.equal((await web.request('/api/unraid/restart',{method:'POST'})).status,401);
+  assert.equal((await post('connect',{...draft,url:url+'/invalid'})).status,502);
+  assert.equal((await post('connect',{...draft,key:'redirect'})).status,502);
+  assert.equal(redirects,0);
+  const bad = await post('connect',{...draft,key:'sensitive-error'});
+  assert.equal(bad.status,502);
+  assert.match(bad.json.error,/READ_ANY/);
+  assert.doesNotMatch(JSON.stringify(bad.json),/sensitive-error/);
+  assert.deepEqual((await post('connect',draft)).json,{count:2});
+  assert.equal((await read()).url,'');
+  assert.equal((await post('connect',{...draft,save:true})).status,200);
+  const connection = await read();
+  assert.equal(connection.url,url+'/graphql');
+  assert.deepEqual(connection.allowed,[]);
+  assert.ok(!JSON.stringify(connection).includes(key));
+  assert.ok(!JSON.stringify((await req('GET','/settings')).json).includes(key));
+  assert.ok(!JSON.stringify((await req('GET','/operations/settings')).json).includes(key));
+  const {revision} = connection;
+  assert.equal((await post('connect',{...draft,key:'',url:'http://localhost:'+port,revision})).status,400);
+  assert.equal((await post('connect',{...draft,key:'',revision})).status,200);
+  const list = (await req('GET','/unraid/containers')).json.rows;
+  assert.equal(list.find((r:any)=>r.id===target.id).name,target.name);
+  assert.equal(list.find((r:any)=>r.id===self.id).own,true);
+  assert.equal((await post('restart',{target,revision,confirm:target.name})).status,403);
+  assert.equal((await post('grant',{target:{name:'media-agentcy',id:self.id},revision,allow:true})).status,409);
+  const grant = await post('grant',{target,revision,allow:true});
+  assert.equal(grant.status,200);
+  const action = {target,revision:grant.json.revision,confirm:target.name};
+  assert.equal((await post('restart',{...action,revision})).status,409);
+  assert.equal((await post('restart',{...action,confirm:'Other'})).status,403);
+  item.state='EXITED';
+  assert.equal((await post('restart',action)).status,409);
+  item.state='RUNNING';
+  item.id='local:replaced';
+  assert.equal((await post('restart',action)).status,409);
+  item.id=target.id;
+  assert.equal(restarts,0);
+  const before = reads;
+  assert.deepEqual((await post('restart',action)).json,{running:true});
+  assert.equal(reads,before+2);
+  assert.equal((await post('restart',action)).status,429);
+  assert.equal(restarts,1);
+  assert.equal((await post('grant',{target,revision:action.revision,allow:false})).status,200);
+  const revoked = await read();
+  assert.deepEqual(revoked.allowed,[]);
+  assert.equal((await post('disconnect',{revision:revoked.revision})).status,200);
+  assert.equal((await read()).url,'');
+});
+
 test('operations are session-only, validate actions and exclude secrets', async () => {
   assert.equal((await web.request('/api/operations')).status,401);
   assert.equal((await web.request('/api/operations/restart',{method:'POST'})).status,401);

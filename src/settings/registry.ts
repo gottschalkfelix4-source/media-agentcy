@@ -50,6 +50,7 @@ export const GROUPS: SettingGroup[] = [
   { id: 'seerr', label: 'Jellyseerr / Overseerr', test: 'seerr' },
   { id: 'ombi', label: 'Ombi', test: 'ombi' },
   { id: 'sonarr', label: 'Sonarr', test: 'sonarr' },
+  { id: 'unraid', label: 'Unraid & Docker' },
   { id: 'bazarr', label: 'Bazarr', description: 'Untertitel für Filme und Folgen suchen und herunterladen.' },
   { id: 'radarr', label: 'Radarr', test: 'radarr' },
   { id: 'autofix', label: 'Anfragen & Auto-Fix', description: 'Limits und was der Bot selbstständig reparieren darf.' },

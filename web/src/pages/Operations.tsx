@@ -4,6 +4,7 @@ import type { Operations, Simulation } from '../../../src/operations.types';
 import { api, queryClient } from '../api';
 import { Button, Card, ErrorBox, Input, Loading, PageHeader, Select, toast, toastError } from '../components/ui';
 import { Link, useLocation } from '../router';
+import { UnraidContainers } from './Unraid';
 
 const labels: Record<string,string> = {
   accounts:'Konten abgleichen', health:'Erreichbarkeit', 'request-sync':'Webanfragen abgleichen', 'bot-requests':'Bot-Anfragen',
@@ -123,7 +124,7 @@ export function OperationsPage() {
         className={'shrink-0 border-b-2 px-1 pb-3 font-medium ' + (tab===name?'border-accent text-accent-text':'border-transparent text-fg-2 hover:text-fg')}>{name}</Link>)}
     </nav>
     <div className="space-y-5 text-sm">
-      {tab==='Unraid' && <Infra data={d.infra}/>}
+      {tab==='Unraid' && <><UnraidContainers />{d.infra && <Infra data={d.infra}/>}</>}
       {tab==='Aufgaben' && <>
         <Card title="Handlungsbedarf">
           {!d.tasks.length && !deliveries.length && <p>Keine offenen Aufgaben.</p>}

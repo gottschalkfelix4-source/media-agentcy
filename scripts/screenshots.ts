@@ -151,7 +151,7 @@ async function main() {
 
     if (preview) {
       const check = async (expression: string) => {
-        for (let i=0; i<30; i++) {
+        for (let i=0; i<100; i++) {
           const {result} = await cdp.send('Runtime.evaluate', {expression});
           if (result.value) return;
           await sleep(100);
@@ -173,7 +173,17 @@ async function main() {
         await go(BASE+route);
         await check("document.querySelector('main h1') && document.body.scrollWidth <= innerWidth");
       }
-      console.log('Search, filters, tabs and mobile widths OK');
+      await go(BASE+'/settings?group=unraid');
+      await check("document.body.innerText.includes('Unraid-API-Schlüssel') && document.querySelector('input[type=password]') && document.body.scrollWidth <= innerWidth");
+      await cdp.send('Runtime.evaluate', {expression:"document.querySelector('a[href=\"/operations?tab=Unraid\"]').click()"});
+      await check("document.querySelector('a[href=\"/settings?group=unraid\"]') && document.body.scrollWidth <= innerWidth");
+      await cdp.send('Emulation.setDeviceMetricsOverride', {width:1440,height:940,deviceScaleFactor:1,mobile:false});
+      await cdp.send('Runtime.evaluate', {expression:"document.querySelector('a[href=\"/settings?group=unraid\"]').click()"});
+      await check("document.querySelector('input[type=password]') && document.body.innerText.includes('Prüfen und speichern')");
+      await sleep(350);
+      const {data} = await cdp.send('Page.captureScreenshot', {format:'png'});
+      writeFileSync(path.join(OUT,'unraid.png'),Buffer.from(data,'base64'));
+      console.log('Search, filters, tabs, Unraid setup and mobile widths OK');
       cdp.close();
       return;
     }

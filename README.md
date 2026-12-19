@@ -45,6 +45,8 @@ Unter **Aufgaben** findest du offene Freigaben, überfällige Anfragen, Versandp
 | 🖥️ **Web-Oberfläche** | Nutzer freischalten, Chats mitlesen und übernehmen, Tickets, Token-Verbrauch, alle Einstellungen live, am Handy und am Desktop |
 | 🔌 **KI frei wählbar** | OpenRouter, OpenAI, Anthropic Claude, dein ChatGPT-, Grok- oder OpenCode-Go-Abo oder jeder OpenAI-kompatible Endpoint (Ollama, LM Studio, LiteLLM …) |
 
+Die **Unraid-API** richtest du unter **Einstellungen → Unraid & Docker** ein. Mit Serveradresse und API-Schlüssel kannst du Container unter **Aufgaben und Betrieb → Unraid** anzeigen und nach individueller Freigabe manuell neu starten. [Verbindung und Rechte einrichten](unraid/monitor.md)
+
 ## Persönlicher Streaming-Assistent
 
 Im privaten WhatsApp-Chat zeigt `/hilfe` die wichtigsten Befehle. Die folgenden Aktionen benötigen keinen KI-Aufruf.

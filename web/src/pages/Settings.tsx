@@ -5,6 +5,7 @@ import { api, queryClient, type SettingDef, type SettingsResponse } from '../api
 import { Badge, Button, Card, ErrorBox, Field, Input, Loading, PageHeader, Select, Textarea, Toggle, cx, toast, toastError } from '../components/ui';
 import { setQuery, useLocation } from '../router';
 import { AiProviders } from './AiProviders';
+import { UnraidConnection } from './Unraid';
 
 /** Unsaved edits: string = new value, null = reset to env/default. */
 type Draft = Record<string, string | null>;
@@ -327,7 +328,7 @@ export function SettingsPage() {
         </nav>
 
         <div className="min-w-0 space-y-5">
-          {group.id === 'llm' ? (
+          {group.id === 'unraid' ? <UnraidConnection /> : group.id === 'llm' ? (
             <AiProviders />
           ) : (
           <Card title={group.label} actions={group.test && <span className="hidden sm:block"><TestButton key={group.id} target={group.test} draft={draft} /></span>}>

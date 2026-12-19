@@ -1,5 +1,19 @@
 # Unraid und Docker
 
+## Direkte API-Verbindung
+
+Für die Containerliste und manuelle Neustarts reicht die Unraid-API. Der lokale Monitor ergänzt Messwerte, Logauswertung und automatische Reparaturen. Beide Verbindungen können getrennt betrieben werden.
+
+1. Erstelle in Unraid unter **Settings → Management Access → API Keys** einen eigenen Schlüssel mit `DOCKER:READ_ANY`. Für Neustarts ist zusätzlich `DOCKER:UPDATE_ANY` erforderlich. [Unraid-API-Dokumentation](https://docs.unraid.net/API/how-to-use-the-api/)
+2. Öffne in Media Agentcy **Einstellungen → Unraid & Docker**. Trage die Webadresse ein, beispielsweise `https://tower.example.com`, und füge den Schlüssel ein. Das Backend ergänzt `/graphql`. Verwende möglichst HTTPS für beide Weboberflächen. Ein Zertifikat muss für den Bot vertrauenswürdig sein. Weiterleitungen werden abgelehnt.
+3. **Verbindung testen** liest die Containerliste ohne Speicherung. **Prüfen und speichern** speichert die Verbindung nach einem erfolgreichen Lesetest. Er bestätigt keine Schreibrechte. Nur ein API-Host ist gleichzeitig konfigurierbar. Der Schlüssel liegt wie die übrigen Dienstzugänge in der SQLite-Datenbank. Schütze Datenverzeichnis und Backups. Beim Entfernen der Verbindung den Schlüssel auch in Unraid widerrufen.
+4. Standardmäßig ist kein Neustart freigegeben. Schalte bei Bedarf unter **Neustartfreigaben** einzelne laufende Container frei. Freigaben gelten für den exakten Namen und die ID. Nach Wechsel des Schlüssels oder Hosts werden sie zurückgesetzt. Nach Neuerstellung eines Containers ist eine neue Freigabe erforderlich.
+5. Unter **Aufgaben und Betrieb → Unraid → Docker über Unraid-API** wählst du **Neu starten** und gibst den Namen zur Bestätigung ein. Der Bot nutzt die [GraphQL-Mutation docker.restart](https://github.com/unraid/api/blob/main/api/generated-schema.graphql) und prüft anschließend den Containerstatus. Der Status „running“ garantiert keine funktionierende Anwendung. Bei fehlender Mutation wird der Dienst nicht ersatzweise gestoppt.
+
+Die direkte API ist nur für eingeloggte Web-Admins verfügbar. Die Neustartgrenzen der API gelten getrennt von denen des Host-Monitors. Pro Host und Container gilt eine Stunde Abstand und höchstens zwei Versuche innerhalb von 24 Stunden. Wer nur überwachen möchte, verwendet einen reinen Leseschlüssel und lässt beide Freigabelisten leer bzw. auf `observe`.
+
+## Lokaler Host-Monitor
+
 Der Monitor läuft einmal pro Minute auf dem Unraid-Host. In der Weboberfläche unter **Aufgaben und Betrieb → Unraid** erscheinen die Messwerte. Im Admin-Chat liefert „Wie geht es meinen Containern?“ einen lesenden Bericht. Der Bot braucht weder Docker-Socket noch SSH-Zugang.
 
 ## Installation

@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import { registerUnraid } from './unraid.js';
 import { z } from 'zod';
 import type { App } from '../app.js';
 import type { Config } from '../config.js';
@@ -16,6 +17,7 @@ import { readInfra, requestRestart } from '../notifier/infra.js';
 
 export function registerOperations(api: Hono, app: App, profiles: LlmProviders, configFor: (id: string) => Config) {
   const { repo, ctx, poller, settings } = app;
+  registerUnraid(api, repo);
   const portable = () => settings.view().filter(d => !d.readOnly && d.type !== 'secret' &&
     ['cleanup','notify','tuning','digest','abuse','autofix'].includes(d.group));
   api.post('/operations/restart', async c => {

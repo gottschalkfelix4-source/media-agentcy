@@ -170,7 +170,7 @@ export async function morning(ctx:AppContext, force=false) {
   const tickets = ctx.repo.countTicketsByStatus().filter(t => !['closed','resolved'].includes(t.status)).reduce((n,t) => n+t.c,0);
   const audit = JSON.parse(ctx.repo.getKv('audit_result') ?? 'null');
   const queues = await Promise.all([ctx.services.radarr,ctx.services.sonarr].map(async s => s ? s.queue().then(q => q.length).catch(() => '?') : '–'));
-  const infra = readInfra();
+  const infra = force ? readInfra() : undefined;
   const text = ['Guten Morgen! ' + now.toLocaleDateString('de-DE'),services.join(' · '),
     ...(infra ? [infra.stale ? 'Unraid-Messung veraltet' : 'Unraid · CPU ' + infra.cpu + ' % · RAM ' + infra.ram + ' % · ' + infra.issues.length + ' Hinweise'] : []),
     'Offene Tickets: ' + tickets, 'Downloads Filme / Serien: ' + queues.join(' / '),

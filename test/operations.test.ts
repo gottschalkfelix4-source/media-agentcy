@@ -56,31 +56,34 @@ test('host policy rejects unapproved, stale and malformed restart targets', asyn
   repo.db.close();
 });
 
-test('monitor filters transient load, alerts admins once and reports recovery',async () => {
+test('Unraid issues stay visible without automatic alerts, stale notices or recovery messages',async () => {
   const {ctx,repo,sent} = setup();
   repo.createUser('987654321',{status:'active',role:'admin'});
   const input = monitorData();
   input.cpu=99;
   input.storage[0].freeKiB=5;
   input.containers[0].logs.permissions=1;
+  input.containers[0].failures=input.threshold;
+  const issues = parseInfra(input).issues.join('\n');
+  assert.match(issues,/CPU.*95/);
+  assert.match(issues,/cache/);
+  assert.match(issues,/Jellyfin/);
+  repo.setKv('infra:last',JSON.stringify({at:input.at-1,issues:[],announced:['CPU ab 95 %']}));
   reviewInfra(ctx,parseInfra(input));
   reviewInfra(ctx,parseInfra(input));
   await ctx.notify.flush();
   assert.equal(sent.length,0);
   input.at++;
   reviewInfra(ctx,parseInfra(input));
-  await ctx.notify.flush();
-  assert.equal(sent.length,1);
-  assert.match(sent[0],/CPU.*95/);
-  assert.match(sent[0],/cache/);
-  assert.match(sent[0],/Jellyfin/);
+  reviewInfra(ctx,parseInfra(input,input.at+181000));
   reviewInfra(ctx,parseInfra({...monitorData(),at:input.at+1000}));
   await ctx.notify.flush();
-  assert.match(sent[1],/Entwarnung/);
+  assert.deepEqual(sent,[]);
+  assert.equal(repo.db.prepare('SELECT COUNT(*) AS n FROM outbox').get()?.n,0);
   repo.db.close();
 });
 
-test('verified restart logged and announced once, no arbitrary log text survives parsing',async () => {
+test('verified restart logged once without a notification, no arbitrary log text survives parsing',async () => {
   const {ctx,repo,sent} = setup();
   repo.createUser('987654321',{status:'active',role:'admin'});
   const input = monitorData();
@@ -90,8 +93,8 @@ test('verified restart logged and announced once, no arbitrary log text survives
   reviewInfra(ctx,data);
   reviewInfra(ctx,data);
   await ctx.notify.flush();
-  assert.equal(sent.length,1);
-  assert.match(sent[0],/Neustart bestätigt/);
+  assert.deepEqual(sent,[]);
+  assert.equal(repo.listActions().filter(row=>row.action==='infra_verified').length,1);
   repo.db.close();
 });
 

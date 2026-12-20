@@ -53,37 +53,14 @@ export function requestRestart(target:string, data=readInfra()) {
 }
 
 export function reviewInfra(ctx:AppContext, data=readInfra()) {
+  // The host monitor is silent. Keep restart outcomes in the activity log only.
+  if (!data || data.stale || !data.containers.some(c => c.result)) return;
   const { repo } = ctx;
-  const previous = JSON.parse(repo.getKv('infra:last') ?? 'null') as {at:number;issues:string[];announced:string[]} | null;
-  if (!previous && !data) return;
-  if (previous?.at === data?.at && !data?.stale) return;
-  const issues = !data || data.stale ? ['Unraid-Messung veraltet'] : data.issues;
-  const announced = new Set(previous?.announced ?? []);
-  if (announced.has('Unraid-Messung veraltet') && (!data || data.stale)) return;
-  const messages:string[] = [];
-  for (const issue of issues) {
-    if (!announced.has(issue) && (issue.includes('nicht verfügbar') || issue.includes('veraltet') || previous?.issues.includes(issue))) {
-      messages.push(issue);
-      announced.add(issue);
-    }
+  if (JSON.parse(repo.getKv('infra:last') ?? 'null')?.at === data.at) return;
+  for (const c of data.containers) {
+    if (c.result) repo.logAction(null,null,'infra_'+c.result,{container:c.name,http:c.http});
   }
-  if (data && !data.stale) {
-    for (const issue of announced) if (!issues.includes(issue)) {
-      messages.push('Entwarnung · '+issue);
-      announced.delete(issue);
-    }
-    for (const c of data.containers) if (c.result) {
-      const result = {verified:'Neustart bestätigt',failed:'Neustart oder Nachprüfung fehlgeschlagen',limited:'Neustartlimit erreicht',
-        skipped:'Neustart ausgelassen',recovered:'Dienst vor Neustart wieder erreichbar'}[c.result];
-      repo.logAction(null,null,'infra_'+c.result,{container:c.name,http:c.http});
-      if (c.result!=='limited' && c.result!=='skipped') messages.push(c.name+' · '+result);
-    }
-  }
-  repo.setKv('infra:last',JSON.stringify({at:data?.at ?? 0,issues,announced:[...announced]}));
-  if (messages.length) for (const admin of repo.listAdmins()) {
-    const text = 'Unraid · '+messages.join('\n');
-    ctx.notify.notify({userId:admin.id,mode:'template',event:text,template:text});
-  }
+  repo.setKv('infra:last',JSON.stringify({at:data.at}));
 }
 
 export const infraReport = defineTool({

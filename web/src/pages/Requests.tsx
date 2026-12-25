@@ -2,26 +2,36 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Bot, Globe, Inbox, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { api, queryClient, type BotRequest } from '../api';
-import { Badge, Button, Card, EmptyState, ErrorBox, Input, Loading, PageHeader, RelTime, Segmented, toast, toastError } from '../components/ui';
+import { Badge, Button, Card, EmptyState, ErrorBox, Input, Loading, PageHeader, RelTime, Segmented, Select, toast, toastError } from '../components/ui';
 import { Link, setQuery, useLocation } from '../router';
 
-type Filter = 'all' | 'waiting' | 'done';
+type Filter = 'all' | 'waiting' | 'done' | 'unverified';
+
+const state = (r: BotRequest) => !r.owner_verified ? 'unverified' : r.notified_at ? 'done' : 'waiting';
 
 export function RequestsPage() {
   const q = useQuery({ queryKey: ['requests'], queryFn: () => api<BotRequest[]>('/requests') });
   const { query } = useLocation();
   const requested = query.get('filter');
-  const filter: Filter = requested === 'waiting' || requested === 'done' ? requested : 'all';
+  const filter: Filter = requested === 'waiting' || requested === 'done' || requested === 'unverified' ? requested : 'all';
   const term = query.get('q') ?? '';
   const [search, setSearch] = useState(term);
   useEffect(() => setSearch(term), [term]);
   const items = useMemo(() => {
     const s = search.trim().toLowerCase();
     return (q.data ?? [])
-      .filter((r) => (filter === 'all' ? true : filter === 'waiting' ? !r.notified_at : !!r.notified_at))
+      .filter((r) => filter === 'all' || state(r) === filter)
       .filter((r) => !s || `${r.title} ${r.user_name ?? ''}`.toLowerCase().includes(s));
   }, [q.data, filter, search]);
-  const waiting = (q.data ?? []).filter((r) => !r.notified_at).length;
+  const waiting = (q.data ?? []).filter(r => state(r) === 'waiting').length;
+  const unverified = (q.data ?? []).filter(r => state(r) === 'unverified').length;
+  const filters = [
+    { value: 'all', label: `Alle ${q.data?.length ?? ''}` },
+    { value: 'waiting', label: `Wartet ${waiting}` },
+    { value: 'done', label: 'Verfügbar' },
+    { value: 'unverified', label: `Ungeklärt ${unverified}` },
+  ] satisfies { value: Filter; label: string }[];
+  const changeFilter = (value: string) => setQuery({ filter: value === 'all' ? null : value });
   const sync = useMutation({
     mutationFn: () => api<{ imported: number; unmatched: number; removed: number; errors: string[] }>('/requests/sync', { body: {} }),
     onSuccess: (r) => {
@@ -30,7 +40,7 @@ export function RequestsPage() {
         r.removed && `${r.removed} in Ombi gelöschte entfernt`,
       ].filter(Boolean);
       toast(
-        `${parts.join(' · ') || 'Nichts Neues'}${r.unmatched ? ` · ${r.unmatched} ohne verknüpften Nutzer` : ''}`,
+        `${parts.join(' · ') || 'Nichts Neues'}${r.unmatched ? ` · ${r.unmatched} ohne eindeutige Zuordnung` : ''}`,
         r.errors.length ? 'info' : 'ok',
       );
       for (const e of r.errors) toastError(new Error(e));
@@ -43,7 +53,7 @@ export function RequestsPage() {
     <>
       <PageHeader
         title="Anfragen"
-        subtitle="Über den Bot oder auf der Jellyseerr-/Ombi-Webseite angefragt. Webseiten-Anfragen werden über die verknüpften Konten automatisch zugeordnet."
+        subtitle="Webanfragen benötigen eine eindeutige Jellyseerr-ID oder einen eigenen Ombi-Benutzernamen. Bei ungeklärter Zuordnung bleibt der Versand gesperrt."
         actions={
           <Button variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={sync.isPending} onClick={() => sync.mutate()}>
             Jetzt abgleichen
@@ -51,15 +61,12 @@ export function RequestsPage() {
         }
       />
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Segmented<Filter>
-          value={filter}
-          onChange={v=>setQuery({filter:v==='all'?null:v})}
-          options={[
-            { value: 'all', label: `Alle ${q.data?.length ?? ''}` },
-            { value: 'waiting', label: `Wartet ${waiting}` },
-            { value: 'done', label: 'Verfügbar' },
-          ]}
-        />
+        <div className="hidden sm:block">
+          <Segmented<Filter> value={filter} onChange={changeFilter} options={filters} />
+        </div>
+        <Select aria-label="Anfragen filtern" className="sm:hidden" value={filter} onChange={e => changeFilter(e.target.value)}>
+          {filters.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+        </Select>
         <div className="relative ml-auto w-full sm:w-64">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" />
           <Input placeholder="Titel oder Nutzer …" className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -78,7 +85,7 @@ export function RequestsPage() {
               <div className="flex items-start justify-between gap-2">
                 {r.tmdb_id ? <a href={'https://www.themoviedb.org/'+r.media_type+'/'+r.tmdb_id} rel="noreferrer" target="_blank" className="break-words font-medium">{r.title}</a>
                   : <strong>{r.title}</strong>}
-                <span className={'text-xs ' + (r.notified_at ? 'text-ok' : 'text-warn')}>{r.notified_at?'Verfügbar':'Wartet'}</span>
+                <span className={'text-xs ' + (state(r) === 'done' ? 'text-ok' : 'text-warn')}>{!r.owner_verified ? 'Ungeklärt' : r.notified_at ? 'Verfügbar' : 'Wartet'}</span>
               </div>
               <p className="text-xs text-fg-3">{r.media_type==='movie'?'Film':'Serie'} · {r.source==='seerr'?'Jellyseerr':'Ombi'} · {r.via==='web'?'Webseite':'Bot'}</p>
               <div className="flex items-center justify-between gap-2 text-[13px]">
@@ -127,8 +134,8 @@ export function RequestsPage() {
                       </span>
                     </td>
                     <td className="px-2 py-2.5">
-                      {r.notified_at ? (
-                        <Badge tone="ok" title={`Benachrichtigt ${r.notified_at}`}>
+                      {!r.owner_verified ? <Badge tone="warn" title="Zuordnung ungeklärt, kein Versand">Ungeklärt</Badge> : r.notified_at ? (
+                        <Badge tone="ok">
                           Verfügbar
                         </Badge>
                       ) : (

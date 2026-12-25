@@ -139,6 +139,7 @@ export interface BotRequest {
   created_at: string;
   /** null = asked the bot, 'web' = made on the Jellyseerr/Ombi website */
   via: 'web' | null;
+  owner_verified: boolean;
 }
 
 export interface ActionEntry {

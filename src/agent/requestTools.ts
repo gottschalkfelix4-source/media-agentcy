@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { linkedOwner, ownsRequest, seerrKey, seerrRef, webOwner } from '../db/requestOwnership.js';
 import { titleScore } from '../integrations/http.js';
 import { MEDIA_STATUS, REQUEST_STATUS } from '../integrations/seerr.js';
 import { notifyAdmins, userLabel } from './context.js';
@@ -148,16 +149,20 @@ interface Target {
 }
 
 /** The user's own requests: Jellyseerr (if linked) plus everything requested through the bot. */
-async function ownRequests(ctx: ToolContext): Promise<Target[]> {
+export async function ownRequests(ctx: ToolContext): Promise<Target[]> {
   const { seerr } = ctx.services;
   const out = new Map<string, Target>();
-  if (seerr && ctx.user.seerr_user_id) {
+  const account = seerrKey(ctx.user.seerr_user_id);
+  if (seerr && ctx.user.seerr_user_id && linkedOwner(ctx.repo, account)?.id === ctx.user.id) {
     const reqs = await seerr.userRequests(ctx.user.seerr_user_id, 20).catch(() => []);
     for (const r of reqs) {
+      if (seerrKey(r.requestedBy?.id) !== account || webOwner(ctx.repo, seerrRef(r), account)?.id !== ctx.user.id) continue;
+      const title = await seerr.title(r.media.mediaType, r.media.tmdbId).catch(() => `TMDB ${r.media.tmdbId}`);
+      if (webOwner(ctx.repo, seerrRef(r), account)?.id !== ctx.user.id) continue;
       out.set(`${r.media.mediaType}:${r.media.tmdbId}`, {
         type: r.media.mediaType,
         tmdbId: r.media.tmdbId,
-        title: await seerr.title(r.media.mediaType, r.media.tmdbId).catch(() => `TMDB ${r.media.tmdbId}`),
+        title,
         requestId: r.id,
         requestStatus: r.status,
         mediaStatus: r.media.status,
@@ -167,7 +172,7 @@ async function ownRequests(ctx: ToolContext): Promise<Target[]> {
     }
   }
   for (const b of ctx.repo.botRequestsForUser(ctx.user.id, 30)) {
-    if (!b.tmdb_id) continue;
+    if (!b.tmdb_id || !ownsRequest(ctx.repo, b)) continue;
     const key = `${b.media_type}:${b.tmdb_id}`;
     if (out.has(key)) continue;
     out.set(key, {
@@ -266,21 +271,11 @@ async function libraryState(ctx: ToolContext, type: MediaType, tmdbId: number, n
   return found.every(Boolean) ? 'all' : found.some(Boolean) ? 'some' : 'none';
 }
 
-/** Makes sure the user gets the automatic "ist verfügbar" message for this title. */
-function ensureTracked(ctx: ToolContext, t: { type: MediaType; tmdbId: number; title: string; requestId?: number }) {
-  if (!ctx.services.seerr) return false;
-  const tracked = ctx.repo.botRequestsForUser(ctx.user.id, 100).some((b) => b.tmdb_id === t.tmdbId && b.media_type === t.type && !b.notified_at);
-  if (!tracked) {
-    ctx.repo.addBotRequest({
-      user_id: ctx.user.id,
-      source: 'seerr',
-      external_id: t.requestId ? String(t.requestId) : null,
-      tmdb_id: t.tmdbId,
-      media_type: t.type,
-      title: t.title,
-    });
-  }
-  return true;
+/** Diagnostics are read-only. Only actual submissions and verified website imports can subscribe a user. */
+function isTracked(ctx: ToolContext, t: { type: MediaType; tmdbId: number; requestId?: number }) {
+  return ctx.repo.pendingBotRequests().some(b => b.user_id === ctx.user.id && b.tmdb_id === t.tmdbId &&
+    b.media_type === t.type && (!t.requestId || (b.source === 'seerr' && b.external_id === String(t.requestId))) &&
+    ownsRequest(ctx.repo, b));
 }
 
 // ---------------------------------------------------------------- tools
@@ -311,10 +306,7 @@ export const checkRequest = defineTool({
         t.title = d.title ?? d.name ?? t.title;
         t.mediaStatus = d.mediaInfo?.status ?? t.mediaStatus;
         const reqs = d.mediaInfo?.requests ?? [];
-        const req =
-          reqs.find((r) => r.id === t.requestId) ??
-          reqs.find((r) => ctx.user.seerr_user_id && r.requestedBy?.id === ctx.user.seerr_user_id) ??
-          reqs.toSorted((x, y) => y.createdAt.localeCompare(x.createdAt))[0];
+        const req = t.ownRequest && t.requestId ? reqs.find(r => r.id === t.requestId) : undefined;
         if (req) {
           t.requestId = req.id;
           t.requestStatus = req.status;
@@ -355,7 +347,7 @@ export const checkRequest = defineTool({
     const library = await libraryState(ctx, t.type, t.tmdbId, [...new Set(names)]);
     const facts: RequestFacts = { type: t.type, ageDays: ageDays(t.requestedAt), requestStatus: t.requestStatus, mediaStatus: t.mediaStatus, arr, queue, lastFailure, library };
     const verdict = requestVerdict(facts);
-    const notify = verdict.stage !== 'available' && verdict.stage !== 'not_requested' && verdict.stage !== 'declined' && ensureTracked(ctx, t);
+    const notify = t.ownRequest && !['available', 'not_requested', 'declined'].includes(verdict.stage) && isTracked(ctx, t);
 
     return {
       title: t.title,
@@ -369,7 +361,7 @@ export const checkRequest = defineTool({
       media: MEDIA_STATUS[t.mediaStatus ?? 1],
       stage: verdict.stage,
       hint: verdict.hint,
-      suggestedAction: verdict.action,
+      suggestedAction: t.ownRequest || ctx.isAdmin ? verdict.action : undefined,
       download: queue.length ? queue.map((q) => ({ episode: q.episode, progress: q.progress, timeLeft: q.timeLeft, problems: q.problems })) : undefined,
       lastFailure,
       onServer: library === undefined ? undefined : library === 'all' ? 'ja' : library === 'some' ? 'noch nicht vollständig eingelesen' : 'nein',
@@ -393,7 +385,7 @@ export const requestFix = defineTool({
 - rescan_library: Bibliothek neu einlesen (Datei ist da, taucht aber nicht auf)
 - retry_request: fehlgeschlagene Anfrage erneut an den Downloader schicken (braucht requestId)
 - remind_admin: Admin an eine Anfrage erinnern, die auf Freigabe wartet oder seit Langem festhängt
-Der Nutzer wird automatisch benachrichtigt, sobald der Titel verfügbar ist.`,
+Nur für eigene Anfragen. Eine Reparatur legt keine neue Benachrichtigung an.`,
   schema: z.object({
     action: z.enum(['search_again', 'rescan_library', 'retry_request', 'remind_admin']),
     mediaType,
@@ -406,6 +398,9 @@ Der Nutzer wird automatisch benachrichtigt, sobald der Titel verfügbar ist.`,
     const { seerr, radarr, sonarr, jellyfin, plex, silo } = ctx.services;
     const kvKey = `request_fix:${ctx.user.id}:${a.action}:${a.mediaType}:${a.tmdbId}`;
     if (!ctx.isAdmin) {
+      const own = (await ownRequests(ctx)).some(t => t.tmdbId === a.tmdbId && t.type === a.mediaType &&
+        (a.requestId === undefined || a.requestId === t.requestId));
+      if (!own) throw new ToolError('Keine eindeutig zugeordnete eigene Anfrage für diesen Titel gefunden.');
       const last = ctx.repo.getKv(kvKey);
       const hours = COOLDOWN_HOURS[a.action];
       if (last && Date.now() - Date.parse(last) < hours * 3_600_000) {
@@ -447,7 +442,13 @@ Der Nutzer wird automatisch benachrichtigt, sobald der Titel verfügbar ist.`,
         if (!seerr) throw new ToolError('Jellyseerr/Overseerr ist nicht konfiguriert.');
         if (!a.requestId) throw new ToolError('requestId fehlt (steht im Ergebnis von check_request).');
         const req = await seerr.getRequest(a.requestId);
-        if (req.media.tmdbId !== a.tmdbId) throw new ToolError('Die requestId gehört nicht zu diesem Titel.');
+        if (req.id !== a.requestId || req.media.tmdbId !== a.tmdbId || req.media.mediaType !== a.mediaType) throw new ToolError('Die requestId gehört nicht zu diesem Titel.');
+        if (!ctx.isAdmin) {
+          const ownBotOrder = ctx.repo.requestsByExternalId('seerr', String(req.id))
+            .some(b => b.via === null && b.user_id === ctx.user.id && ownsRequest(ctx.repo, b));
+          if (!ownBotOrder && webOwner(ctx.repo, seerrRef(req), seerrKey(req.requestedBy?.id))?.id !== ctx.user.id)
+            throw new ToolError('Die Anfrage ist nicht mehr eindeutig zugeordnet.');
+        }
         const res = await seerr.retryRequest(a.requestId);
         result = { status: REQUEST_STATUS[res.status] ?? res.status };
         break;
@@ -471,7 +472,7 @@ Der Nutzer wird automatisch benachrichtigt, sobald der Titel verfügbar ist.`,
     });
     if (ticket) ctx.repo.appendTicketAction(ticket.id, `request_fix: ${a.action}`, typeof result === 'string' ? result : JSON.stringify(result ?? 'ok'));
     ctx.repo.logAction(ctx.user.id, ticket?.id ?? null, 'request_fix', { action: a.action, title: a.title, tmdbId: a.tmdbId, mediaType: a.mediaType });
-    const notify = ensureTracked(ctx, { type: a.mediaType, tmdbId: a.tmdbId, title: a.title, requestId: a.requestId });
+    const notify = isTracked(ctx, { type: a.mediaType, tmdbId: a.tmdbId, requestId: a.requestId });
     return {
       ok: true,
       ticketId: ticket?.id,

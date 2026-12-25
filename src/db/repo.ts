@@ -77,6 +77,8 @@ export interface BotRequest {
   created_at: string;
   /** NULL = asked the bot, 'web' = imported from the Jellyseerr/Ombi website. */
   via: 'web' | null;
+  /** 'bot' = submitted in chat, service account key = verified web import, NULL = unverified history. */
+  owner_key: string | null;
 }
 
 export type CleanupStatus = 'asked' | 'agreed' | 'declined' | 'deleted' | 'rejected';
@@ -222,25 +224,6 @@ export class Repo {
     );
   }
 
-  usersBySeerrId(seerrId: number) {
-    return this.all<User>("SELECT * FROM users WHERE seerr_user_id = ? AND status = 'active'", seerrId);
-  }
-
-  /**
-   * Users behind an Ombi request. A stored Ombi name wins; users without one are matched by their Jellyfin/Plex
-   * /Silo name (Ombi users often sign in with those accounts).
-   */
-  usersByOmbiName(name: string) {
-    const exact = this.all<User>("SELECT * FROM users WHERE lower(ombi_username) = lower(?) AND status = 'active'", name);
-    if (exact.length) return exact;
-    return this.all<User>(
-      "SELECT * FROM users WHERE ombi_username IS NULL AND (lower(jellyfin_username) = lower(?) OR lower(plex_username) = lower(?) OR lower(silo_username) = lower(?)) AND status = 'active'",
-      name,
-      name,
-      name,
-    );
-  }
-
   // ---------- messages / memory ----------
 
   addMessage(userId: number, role: StoredMessage['role'], content: string, via?: 'admin') {
@@ -359,9 +342,9 @@ export class Repo {
 
   // ---------- requests / notifications ----------
 
-  addBotRequest(r: Omit<BotRequest, 'id' | 'notified_at' | 'created_at' | 'via'> & Partial<Pick<BotRequest, 'notified_at' | 'created_at' | 'via'>>) {
+  addBotRequest(r: Pick<BotRequest, 'user_id' | 'source' | 'external_id' | 'tmdb_id' | 'media_type' | 'title'> & Partial<Pick<BotRequest, 'notified_at' | 'created_at' | 'via' | 'owner_key'>>) {
     this.run(
-      "INSERT INTO bot_requests (user_id, source, external_id, tmdb_id, media_type, title, via, notified_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))",
+      "INSERT INTO bot_requests (user_id, source, external_id, tmdb_id, media_type, title, via, owner_key, notified_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))",
       r.user_id,
       r.source,
       r.external_id,
@@ -369,10 +352,23 @@ export class Repo {
       r.media_type,
       r.title,
       r.via ?? null,
+      r.via === 'web' ? r.owner_key ?? null : 'bot',
       r.notified_at ?? null,
       r.created_at ?? null,
     );
     bus.emitEvent({ type: 'request', userId: r.user_id });
+  }
+
+  getBotRequest(id: number) {
+    return this.get<BotRequest>('SELECT * FROM bot_requests WHERE id = ?', id);
+  }
+
+  requestsByExternalId(source: BotRequest['source'], externalId: string) {
+    return this.all<BotRequest>('SELECT * FROM bot_requests WHERE source=? AND external_id=?', source, externalId);
+  }
+
+  bindWebRequest(id: number, ownerKey: string) {
+    this.run("UPDATE bot_requests SET owner_key=? WHERE id=? AND via='web' AND owner_key IS NULL", ownerKey, id);
   }
 
   /** Same request already tracked for this user (by request id, or by title id when the id differs, e.g. a bot request re-imported). */

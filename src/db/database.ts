@@ -194,6 +194,33 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY(user_id,type,tmdb)
   );
   `,
+  `
+  -- A status lookup used to create exactly the same rows as a real bot order.
+  -- Keep the history, but trust only orders backed by an actual submission.
+  -- Web rows are bound to their service account on the next verified sync.
+  ALTER TABLE bot_requests ADD COLUMN owner_key TEXT;
+  CREATE INDEX idx_request_source ON bot_requests(source, external_id);
+  DELETE FROM kv WHERE key='requests_full_sync';
+  UPDATE bot_requests AS b SET owner_key='bot' WHERE via IS NULL AND EXISTS (
+    SELECT 1 FROM action_log a WHERE a.action='request_media' AND a.user_id=b.user_id
+      AND json_valid(a.details)
+      AND json_extract(a.details,'$.mediaType')=b.media_type
+      AND json_extract(a.details,'$.tmdbId')=b.tmdb_id
+      AND ((b.source='seerr' AND CAST(json_extract(a.details,'$.requestId') AS TEXT)=b.external_id)
+        OR (b.source='ombi' AND json_extract(a.details,'$.via')='ombi'
+            AND abs(unixepoch(a.created_at)-unixepoch(b.created_at))<=5))
+  );
+  -- Old availability batches have no verifiable request reference. Remove only
+  -- these facts and discard any cached combined wording, including on retries.
+  UPDATE outbox SET reply=NULL, payload=(
+    SELECT json_group_array(json(value)) FROM json_each(outbox.payload)
+    WHERE coalesce(json_extract(value,'$.key'),'') NOT GLOB 'available:*'
+      AND coalesce(json_extract(value,'$.key'),'') NOT GLOB 'partial:*'
+  ) WHERE status IN ('buffered','sending','retry','failed')
+    AND EXISTS (SELECT 1 FROM json_each(outbox.payload)
+      WHERE json_extract(value,'$.key') GLOB 'available:*' OR json_extract(value,'$.key') GLOB 'partial:*');
+  UPDATE outbox SET status='cancelled' WHERE status IN ('buffered','sending','retry','failed') AND payload='[]';
+  `,
 ];
 
 export function openDatabase(file: string): DatabaseSync {

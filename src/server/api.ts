@@ -10,6 +10,7 @@ import { userLabel } from '../agent/context.js';
 import { isEmail, onboardOnApproval, onboardSilo, onboardUser, type OnboardResult } from '../agent/onboarding.js';
 import { config, type Config } from '../config.js';
 import type { TicketStatus, User, UserPatch } from '../db/repo.js';
+import { linkConflict, ownsRequest } from '../db/requestOwnership.js';
 import { bus, type AppEvent } from '../events.js';
 import { createServices, enabledServices, pingAll, type Services } from '../integrations/index.js';
 import { createProvider, LLMError } from '../llm/index.js';
@@ -296,7 +297,7 @@ export function createApi(deps: ApiDeps) {
         week: repo.countSince('messages', '-7 days', "AND role = 'user'"),
         byDay: repo.messagesByDay(30),
       },
-      requests: { week: repo.countSince('bot_requests', '-7 days'), total: repo.countSince('bot_requests', '-100 years'), pending: repo.pendingBotRequests().length },
+      requests: { week: repo.countSince('bot_requests', '-7 days'), total: repo.countSince('bot_requests', '-100 years'), pending: repo.pendingBotRequests().filter(r => ownsRequest(repo, r)).length },
       usage: { today: repo.usageTotals('start of day'), month: repo.usageTotals('-30 days') },
       busy,
       pendingUsers: repo.listUsers('pending').map((u) => ({ id: u.id, name: u.display_name ?? u.push_name, wa_id: u.wa_id, created_at: u.created_at })),
@@ -397,7 +398,7 @@ export function createApi(deps: ApiDeps) {
       runtime: router.runtimeFor(u.id),
       facts: repo.listFacts(u.id),
       tickets: repo.listTicketsWithUser({ userId: u.id, limit: 50 }),
-      requests: repo.listBotRequests({ userId: u.id, limit: 50 }),
+      requests: requestHistory(u.id, 50),
       usage: { month: repo.usageTotals('-30 days', u.id), total: repo.usageTotals('-100 years', u.id), byDay: repo.usageByDay(30, u.id) },
       stats: {
         messages: repo.countMessages(u.id),
@@ -428,7 +429,7 @@ export function createApi(deps: ApiDeps) {
           .refine((v) => v === '' || isEmail(v), 'Keine gültige E-Mail-Adresse')
           .nullable()
           .optional(),
-        seerr_user_id: z.number().int().nullable().optional(),
+        seerr_user_id: z.number().int().positive().nullable().optional(),
         ombi_username: z.string().trim().nullable().optional(),
         summary: z.string().nullable().optional(),
         bot_paused: z.boolean().optional(),
@@ -452,6 +453,8 @@ export function createApi(deps: ApiDeps) {
       patch.jellyfin_user_id = jf?.id ?? null;
     }
     if (patch.jellyfin_username === null) patch.jellyfin_user_id = null;
+    const conflict = linkConflict(repo, id, patch);
+    if (conflict) throw new HttpError(409, conflict);
     repo.updateUser(id, patch);
     repo.logAction(id, null, 'web_user_updated', { fields: Object.keys(patch) });
     let onboarding: Awaited<ReturnType<typeof onboardOnApproval>>;
@@ -624,7 +627,7 @@ export function createApi(deps: ApiDeps) {
               plex_username: z.string().trim().nullish(),
               silo_username: z.string().trim().nullish(),
               email: z.string().trim().nullish(),
-              seerr_user_id: z.number().int().nullish(),
+              seerr_user_id: z.number().int().positive().nullish(),
             }),
           )
           .min(1)
@@ -758,7 +761,13 @@ export function createApi(deps: ApiDeps) {
     return c.json(await syncRequests(ctx, { full: true }));
   });
 
-  api.get('/requests', (c) => c.json(repo.listBotRequests({ userId: Number(c.req.query('userId')) || undefined, limit: 300 })));
+  function requestHistory(userId: number | undefined, limit: number) {
+    return repo.listBotRequests({ userId, limit }).map(r => {
+      const { owner_key, ...request } = r;
+      return { ...request, owner_verified: ownsRequest(repo, r) };
+    });
+  }
+  api.get('/requests', (c) => c.json(requestHistory(Number(c.req.query('userId')) || undefined, 300)));
 
   api.get('/activity', (c) => c.json(repo.listActions({ userId: Number(c.req.query('userId')) || undefined, limit: Math.min(500, Number(c.req.query('limit')) || 200) })));
 

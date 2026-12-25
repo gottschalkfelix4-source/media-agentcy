@@ -368,7 +368,7 @@ test('user import: users imported from Plex get their Jellyfin account linked on
     const u = app.repo.getUser(plexOnly.id)!;
     assert.equal(u.jellyfin_user_id, 'jf-bb');
     assert.equal(u.jellyfin_username, 'bitbube');
-    assert.equal(u.seerr_user_id, 9);
+    assert.equal(u.seerr_user_id, null, 'a name match cannot authorize web request notifications');
     // Already linked to another Jellyfin account: left alone.
     assert.equal(app.repo.getUser(other.id)!.jellyfin_user_id, null);
     assert.equal(app.repo.getUser(other.id)!.jellyfin_username, 'ronny');
@@ -378,6 +378,18 @@ test('user import: users imported from Plex get their Jellyfin account linked on
     app.ctx.services.jellyfin = undefined;
     app.ctx.services.seerr = undefined;
   }
+});
+
+test('duplicate request account links are rejected and unverifiable historical assignments are visible', async () => {
+  const first = app.repo.createUser('4915100000070', { status: 'active', seerr_user_id: 109, ombi_username: 'Ombi' });
+  const second = app.repo.createUser('4915100000071', { status: 'active' });
+  const url = '/users/' + second.id;
+  assert.equal((await req('PATCH', url, { seerr_user_id: 109 })).status, 409);
+  assert.equal((await req('PATCH', url, { ombi_username: '  OMBI ' })).status, 409);
+  app.repo.addBotRequest({ user_id: first.id, via: 'web', source: 'seerr', external_id: '13', tmdb_id: 123, media_type: 'tv', title: 'Alt' });
+  const history = (await req('GET', '/requests?userId=' + first.id)).json;
+  assert.equal(history[0].owner_verified, false);
+  assert.equal('owner_key' in history[0], false);
 });
 
 test('admin numbers cannot be deleted, other users can', async () => {

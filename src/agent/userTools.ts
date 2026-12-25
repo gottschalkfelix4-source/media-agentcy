@@ -10,7 +10,8 @@ import { notifyAdmins, userLabel } from './context.js';
 import { offTopic } from './abuse.js';
 import { answerCleanup } from './cleanupTools.js';
 import { isEmail, MAX_SILO_ATTEMPTS_PER_DAY, onboardSilo, siloAccountPending } from './onboarding.js';
-import { checkRequest, requestFix } from './requestTools.js';
+import { checkRequest, ownRequests, requestFix } from './requestTools.js';
+import { linkedOwner, ombiKey, seerrKey, submitOrder } from '../db/requestOwnership.js';
 import { ensureTicket } from './tickets.js';
 import { defineTool, ToolError, type Tool, type ToolContext } from './tool.js';
 
@@ -138,10 +139,19 @@ export const requestMedia = defineTool({
       }
     }
     const forget = () => ctx.repo.setKv(confirmKey(ctx.user.id), JSON.stringify(shownCards(ctx).filter((c) => c.key !== key)));
+    const current = ctx.repo.getUser(ctx.user.id);
+    if (!current || current.status !== 'active' || current.wa_id !== ctx.user.wa_id) throw new ToolError('Nutzer nicht mehr aktiv.');
     if (seerr) {
+      if (current.seerr_user_id != null && linkedOwner(ctx.repo, seerrKey(current.seerr_user_id))?.id !== current.id)
+        throw new ToolError('Das Jellyseerr-Konto ist nicht eindeutig verknüpft. Bitte den Admin um Prüfung bitten.');
       try {
-        const req = await seerr.request({ mediaType, tmdbId, seasons: seasons?.length ? seasons : 'all', asUserId: ctx.user.seerr_user_id ?? undefined });
-        ctx.repo.addBotRequest({ user_id: ctx.user.id, source: 'seerr', external_id: String(req.id), tmdb_id: tmdbId, media_type: mediaType, title });
+        const ref = { source: 'seerr', tmdb_id: tmdbId, media_type: mediaType } as const;
+        const req = await submitOrder(ctx.repo, ref, async () => {
+          const created = await seerr.request({ mediaType, tmdbId, seasons: seasons?.length ? seasons : 'all', asUserId: current.seerr_user_id ?? undefined });
+          if (!Number.isSafeInteger(created.id) || created.id <= 0) throw new ToolError('Jellyseerr hat keine gültige Anfrage-ID zurückgegeben.');
+          ctx.repo.addBotRequest({ ...ref, user_id: current.id, external_id: String(created.id), title });
+          return created;
+        });
         ctx.repo.logAction(ctx.user.id, null, 'request_media', { tmdbId, mediaType, title, requestId: req.id });
         forget();
         return {
@@ -157,14 +167,13 @@ export const requestMedia = defineTool({
       }
     }
     if (ombi) {
-      const res = await ombi.request({ mediaType, tmdbId, asUserName: ctx.user.ombi_username ?? ctx.user.jellyfin_username ?? undefined });
-      ctx.repo.addBotRequest({
-        user_id: ctx.user.id,
-        source: 'ombi',
-        external_id: res?.requestId ? String(res.requestId) : null,
-        tmdb_id: tmdbId,
-        media_type: mediaType,
-        title,
+      if (current.ombi_username && linkedOwner(ctx.repo, ombiKey(current.ombi_username))?.id !== current.id)
+        throw new ToolError('Das Ombi-Konto ist nicht eindeutig verknüpft. Bitte den Admin um Prüfung bitten.');
+      const ref = { source: 'ombi', tmdb_id: tmdbId, media_type: mediaType } as const;
+      const res = await submitOrder(ctx.repo, ref, async () => {
+        const created = await ombi.request({ mediaType, tmdbId, asUserName: current.ombi_username?.trim() || undefined });
+        ctx.repo.addBotRequest({ ...ref, user_id: current.id, external_id: created?.requestId ? String(created.requestId) : null, title });
+        return created;
       });
       ctx.repo.logAction(ctx.user.id, null, 'request_media', { tmdbId, mediaType, title, via: 'ombi' });
       forget();
@@ -180,28 +189,16 @@ export const myRequests = defineTool({
   schema: z.object({}),
   async run(_args, ctx) {
     const { seerr } = ctx.services;
-    if (seerr && ctx.user.seerr_user_id) {
-      const reqs = await seerr.userRequests(ctx.user.seerr_user_id, 15);
-      return Promise.all(
-        reqs.map(async (r) => ({
-          title: await seerr.title(r.media.mediaType, r.media.tmdbId).catch(() => `TMDB ${r.media.tmdbId}`),
-          type: r.media.mediaType,
-          tmdbId: r.media.tmdbId,
-          requested: r.createdAt.slice(0, 10),
-          request: REQUEST_STATUS[r.status] ?? r.status,
-          media: MEDIA_STATUS[r.media.status] ?? r.media.status,
-        })),
-      );
-    }
-    const own = ctx.repo.botRequestsForUser(ctx.user.id, 15);
+    const own = (await ownRequests(ctx)).slice(0, 15);
     return Promise.all(
       own.map(async (r) => {
-        let status = r.notified_at ? 'verfügbar' : 'angefragt';
-        if (!r.notified_at && seerr && r.tmdb_id) {
-          const d = await seerr.details(r.media_type, r.tmdb_id).catch(() => undefined);
+        let status = r.mediaStatus ? MEDIA_STATUS[r.mediaStatus] : 'angefragt';
+        if (!r.mediaStatus && seerr) {
+          const d = await seerr.details(r.type, r.tmdbId).catch(() => undefined);
           if (d?.mediaInfo) status = MEDIA_STATUS[d.mediaInfo.status] ?? status;
         }
-        return { title: r.title, type: r.media_type, tmdbId: r.tmdb_id, requested: r.created_at.slice(0, 10), status };
+        return { title: r.title, type: r.type, tmdbId: r.tmdbId, requested: r.requestedAt?.slice(0, 10),
+          request: r.requestStatus ? REQUEST_STATUS[r.requestStatus] : undefined, status };
       }),
     );
   },

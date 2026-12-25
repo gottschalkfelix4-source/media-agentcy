@@ -231,17 +231,18 @@ export class Router {
   }
 
   /** Queue a system event for a user (notifications, admin messages). */
-  deliverNotice(userId: number, event: string, cached: string | null, save: (reply: string) => void) {
-    return new Promise<void>((resolve, reject) => {
+  deliverNotice(userId: number, event: string, cached: string | null, save: (reply: string) => void, valid: () => boolean) {
+    return new Promise<boolean>((resolve, reject) => {
       this.enqueue(userId, async () => {
         const user = this.ctx.repo.getUser(userId);
-        if (!user || user.status !== 'active') return resolve();
+        if (!user || user.status !== 'active' || !valid()) return resolve(false);
         const reply = cached ?? await this.agent.renderNotice(user, event);
+        if (!valid()) return resolve(false);
         save(reply);
         await this.send(user, reply);
         this.ctx.repo.addMessage(user.id, 'event', '[SYSTEM-EREIGNIS] ' + event);
         this.ctx.repo.addMessage(user.id, 'assistant', reply);
-        resolve();
+        resolve(true);
       }, { onError: reject });
     });
   }

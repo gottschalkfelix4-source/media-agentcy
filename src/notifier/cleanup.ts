@@ -1,5 +1,6 @@
 import type { AppContext } from '../agent/context.js';
 import type { BotRequest, User } from '../db/repo.js';
+import { ownsRequest } from '../db/requestOwnership.js';
 import type { WatchState } from '../integrations/jellyfin.js';
 
 /**
@@ -143,7 +144,7 @@ export async function checkCleanupOffers(ctx: AppContext, notify: Notify, now = 
 
   const candidates = repo
     .listBotRequests({ limit: 1000 })
-    .filter((r): r is typeof r & { tmdb_id: number } => !!r.tmdb_id && !!r.notified_at)
+    .filter((r): r is typeof r & { tmdb_id: number } => !!r.tmdb_id && !!r.notified_at && ownsRequest(repo, r))
     .filter((r) => {
       const u = users.get(r.user_id);
       return !!u && !u.bot_paused && u.role !== 'admin' && !!(u.jellyfin_user_id || u.plex_username || u.silo_username);
@@ -165,6 +166,7 @@ export async function checkCleanupOffers(ctx: AppContext, notify: Notify, now = 
       logger.warn({ err, request: r.id }, 'Prüfung auf Löschangebot fehlgeschlagen');
       continue;
     }
+    if (!ownsRequest(repo, r)) continue;
     const offer = repo.createCleanupOffer({ user_id: user.id, tmdb_id: r.tmdb_id, media_type: r.media_type, title: r.title });
     repo.logAction(user.id, null, 'cleanup_asked', { offerId: offer.id, title: r.title });
     asked.add(user.id);

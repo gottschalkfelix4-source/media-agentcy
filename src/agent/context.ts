@@ -27,6 +27,10 @@ export interface Messenger {
 /** One user notification. The central notifier dedupes it and picks AI or fixed text. */
 export interface UserNotice {
   userId: number;
+  /** Local bot_requests row. Revalidate it before delivery, including delayed retries. */
+  requestId?: number;
+  /** Explicit personal watchlist subscription, separate from a request. */
+  follow?: { type: 'movie' | 'tv'; tmdb: number };
   /**
    * Stable key for dedupe. Same key → the user hears about it only once (or once per cooldown).
    * Use the same key for every source that reports the same fact.

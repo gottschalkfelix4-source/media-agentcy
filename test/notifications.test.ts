@@ -134,15 +134,17 @@ test('markKeys also replaces a queued availability message from the same run', a
   const { notifier, events } = setup('ai');
 
   const first = repo.createUser('4915100000306', { status: 'active' });
+  repo.addBotRequest({ user_id: first.id, media_type: 'movie', title: 'Arrival', tmdb_id: 329865, source: 'seerr', external_id: '43' });
   notifier.notify({ userId: first.id, key: 'watch:2:done', markKeys: [availabilityKey('Arrival', undefined, 'movie')], event: 'Arrival ist da', template: 'Arrival ist da' });
   assert.equal(
-    notifier.notify({ userId: first.id, key: availabilityKey('Arrival', undefined, 'movie'), event: 'Arrival verfügbar', template: 'Arrival verfügbar' }),
+    notifier.notify({ userId: first.id, requestId: repo.botRequestsForUser(first.id)[0].id, key: availabilityKey('Arrival', undefined, 'movie'), event: 'Arrival verfügbar', template: 'Arrival verfügbar' }),
     false,
     'the watch message already covers it',
   );
 
   const second = repo.createUser('4915100000307', { status: 'active' });
-  notifier.notify({ userId: second.id, key: availabilityKey('Arrival', undefined, 'movie'), event: 'Arrival verfügbar', template: 'Arrival verfügbar' });
+  repo.addBotRequest({ user_id: second.id, media_type: 'movie', title: 'Arrival', tmdb_id: 329865, source: 'seerr', external_id: '44' });
+  assert.equal(notifier.notify({ userId: second.id, requestId: repo.botRequestsForUser(second.id)[0].id, key: availabilityKey('Arrival', undefined, 'movie'), event: 'Arrival verfügbar', template: 'Arrival verfügbar' }), true);
   notifier.notify({ userId: second.id, key: 'watch:3:done', markKeys: [availabilityKey('Arrival', undefined, 'movie')], event: 'Arrival ist da', template: 'Arrival ist da' });
 
   await notifier.flush();
@@ -151,6 +153,25 @@ test('markKeys also replaces a queued availability message from the same run', a
   assert.doesNotMatch(events[0]!.text, /Arrival verfügbar/);
   assert.match(events[1]!.text, /Arrival ist da/);
   assert.doesNotMatch(events[1]!.text, /Arrival verfügbar/);
+});
+
+test('availability requires an owned request or a matching personal watchlist entry', async () => {
+  const { notifier, sent } = setup('template');
+  const user = repo.createUser('4915100000308', { status: 'active' });
+  const notice = { userId: user.id, template: 'Arrival', event: 'Arrival', key: availabilityKey('Arrival', 329865, 'movie') };
+  assert.equal(notifier.notify(notice), false);
+  assert.equal(notifier.notify({ ...notice, key: 'partial:13' }), false);
+  const follow = { type: 'movie', tmdb: 329865 } as const;
+  assert.equal(notifier.notify({ ...notice, follow }), false);
+  db.prepare('INSERT INTO follows VALUES(?,?,?,?,?)').run(user.id, follow.type, follow.tmdb, 'Arrival', '{}');
+  assert.equal(notifier.notify({ ...notice, follow }), true);
+  db.prepare('DELETE FROM follows WHERE user_id=?').run(user.id);
+  await notifier.flush();
+  assert.deepEqual(sent, []);
+  db.prepare('INSERT INTO follows VALUES(?,?,?,?,?)').run(user.id, follow.type, follow.tmdb, 'Arrival', '{}');
+  assert.equal(notifier.notify({ ...notice, follow }), true);
+  await notifier.flush();
+  assert.deepEqual(sent.map(s => s.user), [user.id]);
 });
 
 test('pending users get no message', async () => {

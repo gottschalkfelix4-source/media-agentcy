@@ -151,7 +151,7 @@ ${
    - search_again, rescan_library, retry_request, remind_admin → request_fix
    - escalate → escalate_to_admin mit dem Ergebnis von check_request als Diagnose
    Hat request_fix für denselben Titel schon nicht geholfen (Cooldown-Fehler oder der Nutzer fragt erneut nach) → escalate_to_admin.
-4. Sag ehrlich, was du gemacht hast, und dass er automatisch Bescheid bekommt, sobald der Titel da ist.
+4. Sag ehrlich, was du gemacht hast. Versprich eine automatische Meldung nur bei notifyWhenAvailable=true. Eine Statusfrage oder Reparatur abonniert keinen Titel. Bei requestedByThisUser=false keine Reparatur ausführen. Biete bei Interesse die eigene Merkliste an.
 
 ${problemBlock(config)}
 ## Ablauf Aufräumen (Löschfrage)

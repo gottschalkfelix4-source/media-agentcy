@@ -38,19 +38,19 @@ before(async () => {
   } as never;
 });
 
-test('requests are assigned via Seerr id or media server name, finished ones are stored as done', async () => {
+test('requests use explicit service links only, finished ones are stored as done', async () => {
   const lena = app.repo.createUser('4915100000020', { status: 'active', display_name: 'Lena' });
-  app.repo.updateUser(lena.id, { seerr_user_id: 4, jellyfin_username: 'lena' });
+  app.repo.updateUser(lena.id, { seerr_user_id: 4, jellyfin_username: 'lena', ombi_username: ' lena ' });
   const ole = app.repo.createUser('4915100000021', { status: 'active', display_name: 'Ole' });
-  app.repo.updateUser(ole.id, { jellyfin_username: 'ole' });
+  app.repo.updateUser(ole.id, { jellyfin_username: 'ole', seerr_user_id: 8, plex_username: 'lena' });
   app.repo.addBotRequest({ user_id: lena.id, source: 'seerr', external_id: '50', tmdb_id: 100, media_type: 'movie', title: 'Schon über den Bot' });
 
   seerrRequests.push(
-    req(1, { id: 4 }, 101, 5), // Lena, available long ago
-    req(2, { id: 8, jellyfinUsername: 'Ole' }, 102, 3), // Ole via Jellyfin name, downloading
+    req(1, { id: 4, jellyfinUsername: 'ole' }, 101, 5), // the exact ID wins over another user's name
+    req(2, { id: 8, jellyfinUsername: 'Ole' }, 102, 3),
     req(3, { id: 4 }, 103, 2, 3), // declined → skipped
-    req(4, { id: 99 }, 104, 3), // nobody linked
-    req(5, { id: 4 }, 100, 3), // same title Lena already asked the bot for → no duplicate
+    req(4, { id: 99, jellyfinUsername: 'Ole' }, 104, 3), // a login on another service is insufficient
+    req(50, { id: 8 }, 100, 3), // bot used a different upstream account
   );
 
   const r = await syncRequests(app.ctx, { full: true });
@@ -67,6 +67,7 @@ test('requests are assigned via Seerr id or media server name, finished ones are
   assert.ok(lenas.some((b) => b.source === 'ombi' && b.external_id === 'movie:7' && !b.notified_at), 'Ombi name matched case-insensitively');
 
   const [oles] = app.repo.botRequestsForUser(ole.id);
+  assert.equal(app.repo.botRequestsForUser(ole.id).length, 1);
   assert.equal(oles.external_id, '2');
   assert.equal(oles.notified_at, null, 'still waiting → poller notifies later');
 
@@ -82,7 +83,7 @@ test('a request that finished just now is imported as waiting so the user still 
   assert.ok(app.repo.pendingBotRequests().some((b) => b.id === r.id));
 });
 
-test('Ombi series requested on the website: first episodes trigger the partial notice, matched via the Jellyfin name', async () => {
+test('Ombi series requested on the website: first episodes trigger the partial notice only with explicit Ombi link', async () => {
   const mia = app.repo.createUser('4915100000022', { status: 'active', display_name: 'Mia' });
   app.repo.updateUser(mia.id, { jellyfin_username: 'mia' });
   app.ctx.services.seerr = undefined; // only Ombi here
@@ -93,13 +94,16 @@ test('Ombi series requested on the website: first episodes trigger the partial n
       { id: 30, title: 'Ombi-Serie', externalProviderId: 900, childRequests: [{ id: 31, available: false, approved: true, requestedUser: { userName: 'MIA' }, seasonRequests: [{ seasonNumber: 1, episodes }] }] },
     ],
   } as never;
-  await app.poller.runOnce();
+  await app.poller.runOnce('availability');
+  assert.equal(app.repo.botRequestsForUser(mia.id).length, 0);
+  app.repo.updateUser(mia.id, { ombi_username: 'mia' });
+  await app.poller.runOnce('availability');
   const r = app.repo.botRequestsForUser(mia.id).find((b) => b.external_id === 'tv:31')!;
-  assert.ok(r, 'imported via Jellyfin name');
+  assert.ok(r, 'imported via Ombi login');
   assert.equal(app.repo.wasNotified('partial', String(r.id), mia.id), false, 'nothing there yet');
 
   episodes[0].available = true;
-  await app.poller.runOnce();
+  await app.poller.runOnce('availability');
   assert.equal(app.repo.wasNotified('partial', String(r.id), mia.id), true, 'first episode → partial notice');
   assert.equal(app.repo.botRequestsForUser(mia.id).find((b) => b.external_id === 'tv:31')!.notified_at, null, 'not done yet');
 });

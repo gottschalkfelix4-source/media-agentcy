@@ -1,5 +1,6 @@
 import type { AppContext } from '../agent/context.js';
-import type { BotRequest, User } from '../db/repo.js';
+import type { BotRequest } from '../db/repo.js';
+import { ombiKey, ombiParentOrder, seerrKey, seerrRef, webOwner, type RequestRef } from '../db/requestOwnership.js';
 import { normalizeTitle } from '../integrations/http.js';
 import type { OmbiMovieRequest, OmbiTvRequest } from '../integrations/ombi.js';
 
@@ -23,27 +24,11 @@ export interface SyncResult {
   errors: string[];
 }
 
-const lc = (v?: string | null) => v?.trim().toLowerCase() || undefined;
-
 /** ISO date → SQLite datetime text, so imported rows sort and compare like the rest. */
 const sqlTime = (iso?: string) => {
   const d = iso ? new Date(iso) : undefined;
   return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 19).replace('T', ' ') : undefined;
 };
-
-function matcher(users: User[]) {
-  return {
-    seerr: (by: { id: number; jellyfinUsername?: string; plexUsername?: string }) =>
-      users.filter(
-        (u) =>
-          u.seerr_user_id === by.id ||
-          (!!lc(by.jellyfinUsername) && lc(u.jellyfin_username) === lc(by.jellyfinUsername)) ||
-          (!!lc(by.plexUsername) && lc(u.plex_username) === lc(by.plexUsername)),
-      ),
-    ombi: (name?: string) =>
-      lc(name) ? users.filter((u) => [u.ombi_username, u.jellyfin_username, u.plex_username, u.silo_username].some((v) => lc(v) === lc(name))) : [],
-  };
-}
 
 /** Became available this recently → import as waiting, so the poller still sends the "it's there" message. */
 const FRESH_MS = 2 * 3_600_000;
@@ -58,23 +43,33 @@ export async function syncRequests(ctx: AppContext, opts: { full?: boolean } = {
   const result: SyncResult = { imported: 0, unmatched: 0, removed: 0, errors: [] };
   const firstSync = !repo.getKv('requests_synced');
   const fresh = (iso?: string) => !firstSync && !!iso && Date.now() - Date.parse(iso) < FRESH_MS;
-  const match = matcher(repo.listUsers('active'));
-
-  const add = (u: User, r: { source: 'seerr' | 'ombi'; key: string; tmdbId: number | null; type: 'movie' | 'tv'; title: string; available: boolean; at?: string }) => {
-    if (repo.hasBotRequest(u.id, r.source, r.key, r.tmdbId, r.type)) return;
+  const add = async (ref: RequestRef, account: string | undefined, title: string | (() => Promise<string>), available: boolean, at?: string) => {
+    const key = ref.external_id!;
+    const existing = repo.requestsByExternalId(ref.source, key);
+    if (existing.some(b => b.owner_key === 'bot')) return;
+    const user = webOwner(repo, ref, account);
+    if (!user || !account) {
+      result.unmatched++;
+      return;
+    }
+    const previous = existing.find(b => b.via === 'web' && b.user_id === user.id);
+    if (previous) {
+      if (!previous.owner_key) repo.bindWebRequest(previous.id, account);
+      return;
+    }
+    const label = typeof title === 'string' ? title : await title();
+    // Both account links and bot orders may have changed during the title lookup.
+    if (webOwner(repo, ref, account)?.id !== user.id || repo.requestsByExternalId(ref.source, key).some(b => b.via === 'web')) return;
     repo.addBotRequest({
-      user_id: u.id,
-      source: r.source,
-      external_id: r.key,
-      tmdb_id: r.tmdbId,
-      media_type: r.type,
-      title: r.title,
+      ...ref,
+      user_id: user.id,
+      owner_key: account,
+      title: label,
       via: 'web',
-      created_at: sqlTime(r.at),
-      notified_at: r.available ? sqlTime(new Date().toISOString()) : null,
+      created_at: sqlTime(at),
+      notified_at: available ? sqlTime(new Date().toISOString()) : null,
     });
-    // Already available: never announce it (the website user knows); the poller dedups on this.
-    if (r.available) repo.markNotified(r.source, r.key, u.id);
+    if (available) repo.markNotified(ref.source, key, user.id);
     result.imported++;
   };
 
@@ -83,17 +78,9 @@ export async function syncRequests(ctx: AppContext, opts: { full?: boolean } = {
     try {
       for (const req of await seerr.allRequests(opts.full ? 20 : 1)) {
         if (req.status === DECLINED) continue;
-        const users = match.seerr(req.requestedBy);
-        if (!users.length) {
-          result.unmatched++;
-          continue;
-        }
-        const todo = users.filter((u) => !repo.hasBotRequest(u.id, 'seerr', String(req.id), req.media.tmdbId, req.media.mediaType));
-        if (!todo.length) continue;
-        const title = await seerr.title(req.media.mediaType, req.media.tmdbId).catch(() => `TMDB ${req.media.tmdbId}`);
-        for (const u of todo) {
-          add(u, { source: 'seerr', key: String(req.id), tmdbId: req.media.tmdbId, type: req.media.mediaType, title, available: req.media.status === AVAILABLE && !fresh(req.media.mediaAddedAt ?? req.media.updatedAt), at: req.createdAt });
-        }
+        await add(seerrRef(req), seerrKey(req.requestedBy?.id),
+          () => seerr.title(req.media.mediaType, req.media.tmdbId).catch(() => `TMDB ${req.media.tmdbId}`),
+          req.media.status === AVAILABLE && !fresh(req.media.mediaAddedAt ?? req.media.updatedAt), req.createdAt);
       }
     } catch (err) {
       result.errors.push(`Jellyseerr: ${(err as Error).message}`);
@@ -108,16 +95,15 @@ export async function syncRequests(ctx: AppContext, opts: { full?: boolean } = {
       result.removed += removeDeletedOmbi(ctx, movies, tv);
       for (const m of movies) {
         if (m.denied) continue;
-        const users = match.ombi(m.requestedUser?.userName);
-        if (!users.length) result.unmatched++;
-        for (const u of users) add(u, { source: 'ombi', key: `movie:${m.id}`, tmdbId: m.theMovieDbId || null, type: 'movie', title: m.title, available: m.available, at: m.requestedDate });
+        await add({ source: 'ombi', external_id: `movie:${m.id}`, tmdb_id: m.theMovieDbId || null, media_type: 'movie' },
+          ombiKey(m.requestedUser?.userName), m.title, m.available, m.requestedDate);
       }
       for (const t of tv) {
+        if (ombiParentOrder(repo, t.id, t.externalProviderId)) continue;
         for (const c of t.childRequests ?? []) {
           if (c.denied) continue;
-          const users = match.ombi(c.requestedUser?.userName);
-          if (!users.length) result.unmatched++;
-          for (const u of users) add(u, { source: 'ombi', key: `tv:${c.id}`, tmdbId: t.externalProviderId ?? null, type: 'tv', title: t.title, available: c.available });
+          await add({ source: 'ombi', external_id: `tv:${c.id}`, tmdb_id: t.externalProviderId ?? null, media_type: 'tv' },
+            ombiKey(c.requestedUser?.userName), t.title, c.available);
         }
       }
     } catch (err) {

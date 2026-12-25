@@ -47,7 +47,7 @@ export function mergeAccounts(lists: MediaAccountLists, users: User[]): ImportCa
   for (const j of lists.jellyfin ?? []) place('jellyfin', `jellyfin:${j.id}`, [j.name], j, j.name);
   for (const s of lists.seerr ?? []) {
     const name = s.displayName || s.username || s.jellyfinUsername || s.plexUsername || s.email || `#${s.id}`;
-    place('seerr', `seerr:${s.id}`, [s.jellyfinUsername, s.plexUsername, s.username, s.displayName, s.email], { id: s.id, name }, name, s.email);
+    place('seerr', `seerr:${s.id}`, [s.jellyfinUsername, s.plexUsername, s.email], { id: s.id, name }, name, s.email);
     // The Jellyseerr display name is usually the nicest one.
     const d = drafts.find((c) => c.seerr?.id === s.id)!;
     if (s.displayName) d.name = s.displayName;
@@ -79,8 +79,9 @@ function findLinkedUser(c: ImportCandidate, users: User[]) {
 /**
  * Account links a known bot user is still missing (e.g. users imported from Plex who also have a
  * Jellyfin account). Only fills empty fields and skips accounts another user already has.
+ * Never authorize delivery of private Seerr requests from a suggested name match.
  */
-export function missingLinks(candidates: ImportCandidate[], users: User[]): { userId: number; patch: Pick<UserPatch, 'jellyfin_user_id' | 'jellyfin_username' | 'silo_username' | 'seerr_user_id'> }[] {
+export function missingLinks(candidates: ImportCandidate[], users: User[]): { userId: number; patch: Pick<UserPatch, 'jellyfin_user_id' | 'jellyfin_username' | 'silo_username'> }[] {
   const out: ReturnType<typeof missingLinks> = [];
   for (const c of candidates) {
     const u = c.existing && users.find((x) => x.id === c.existing!.id);
@@ -92,7 +93,6 @@ export function missingLinks(candidates: ImportCandidate[], users: User[]): { us
       patch.jellyfin_username = c.jellyfin.name;
     }
     if (c.silo && !u.silo_username && !others.some((x) => norm(x.silo_username) === norm(c.silo!.username))) patch.silo_username = c.silo.username;
-    if (c.seerr && u.seerr_user_id == null && !others.some((x) => x.seerr_user_id === c.seerr!.id)) patch.seerr_user_id = c.seerr.id;
     if (Object.keys(patch).length) out.push({ userId: u.id, patch });
   }
   return out;

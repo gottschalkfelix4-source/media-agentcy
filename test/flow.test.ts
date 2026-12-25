@@ -38,6 +38,11 @@ const fake = createServer((req, res) => {
         mediaInfo: { status: state.arrival.status, requests: [{ id: 777, status: 2, createdAt: fiveDaysAgo, requestedBy: { id: 9 } }] },
       });
     if (p === '/seerr/api/v1/request' && req.method === 'POST') return json({ id: 501, status: 2, media: { tmdbId: 438631 } });
+    if (p === '/seerr/api/v1/request/501')
+      return json({ id: 501, status: 2, requestedBy: { id: 1 }, media: { tmdbId: 438631, mediaType: 'movie', status: state.dune.status } });
+    if (p === '/seerr/api/v1/request/777')
+      return json({ id: 777, status: 2, requestedBy: { id: 9 }, media: { tmdbId: 329865, mediaType: 'movie', status: state.arrival.status } });
+    if (p === '/seerr/api/v1/user/9/requests') return json({ results: [] });
     if (p === '/seerr/api/v1/request') return json({ results: [] });
     if (p === '/seerr/api/v1/movie/438631')
       return json({ id: 438631, title: 'Dune', releaseDate: '2021-09-15', posterPath: '/dune.jpg', overview: 'Wüstenplanet.', mediaInfo: { status: state.dune.status } });
@@ -270,7 +275,24 @@ test('user agent cannot use admin tools', async () => {
   assert.ok(!sent.slice(before).some((s) => s.text === 'spam'));
 });
 
-test('user asks about a stuck request → agent finds the failed download, searches again, user is told when it is there', async () => {
+test('looking up and attempting to repair someone else’s request never subscribes the caller', async () => {
+  const { checkRequest, requestFix } = await import('../src/agent/requestTools.js');
+  const user = app.repo.getUserByWaId(USER)!;
+  const ctx = { ...app.ctx, user, isAdmin: false, turn: { startedAt: Date.now(), sent: [], quiet: true } };
+  const lookup = await checkRequest.run({ title: 'Arrival' }, ctx) as Record<string, unknown>;
+  assert.equal(lookup.requestedByThisUser, false);
+  assert.equal(lookup.requestId, undefined);
+  assert.equal(lookup.notifyWhenAvailable, undefined);
+  assert.equal(lookup.suggestedAction, undefined);
+  await assert.rejects(requestFix.run({ action: 'search_again', mediaType: 'movie', tmdbId: 329865, title: 'Arrival', requestId: 777 }, ctx), /eigene Anfrage/);
+  assert.ok(!app.repo.botRequestsForUser(user.id).some(r => r.tmdb_id === 329865));
+});
+
+test('user asks about their own stuck request → agent finds the failed download, searches again, user is told when it is there', async () => {
+  const user = app.repo.getUserByWaId(USER)!;
+  app.repo.updateUser(user.id, { seerr_user_id: 9 });
+  app.repo.addBotRequest({ user_id: user.id, source: 'seerr', external_id: '777', tmdb_id: 329865,
+    media_type: 'movie', title: 'Arrival', via: 'web', owner_key: 'seerr:9', created_at: fiveDaysAgo });
   script.push(
     call('check_request', { title: 'Arrival' }),
     call('request_fix', { action: 'search_again', mediaType: 'movie', tmdbId: 329865, title: 'Arrival', requestId: 777 }),
@@ -354,6 +376,23 @@ test('abuse protection: off-topic requests are declined, after 3 the bot pauses 
   script.push(say('Wieder da! Was kann ich für dich tun?'));
   await ask('Bist du wieder da?');
   assert.match(lastTo(USER), /Wieder da/);
+});
+
+test('a link changed while the AI renders an availability notice cancels delivery', async () => {
+  const user = app.repo.createUser('4915100000076', { status: 'active', seerr_user_id: 76 });
+  app.repo.addBotRequest({ user_id: user.id, source: 'seerr', external_id: '776', tmdb_id: 105,
+    media_type: 'movie', title: 'Privat', via: 'web', owner_key: 'seerr:76' });
+  const order = app.repo.botRequestsForUser(user.id)[0];
+  script.push(() => {
+    app.repo.updateUser(user.id, { seerr_user_id: null });
+    return { content: 'Privat ist da', toolCalls: [] };
+  });
+  app.notifier.notify({ userId: user.id, requestId: order.id, event: 'Privat', template: 'Privat', mode: 'ai' });
+  await app.notifier.flush();
+  assert.equal(app.repo.getUser(user.id)?.seerr_user_id, null);
+  assert.equal(lastTo(user.wa_id), '');
+  assert.deepEqual(app.repo.recentMessages(user.id, 5), []);
+  assert.equal(app.repo.db.prepare('SELECT status FROM outbox WHERE user_id=?').get(user.id)?.status, 'cancelled');
 });
 
 test('stuck requests: the poller diagnoses old open requests itself, fixes them and sends the admin one summary', async () => {

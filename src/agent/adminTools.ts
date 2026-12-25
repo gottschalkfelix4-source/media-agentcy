@@ -4,6 +4,7 @@ import { infraReport } from '../notifier/infra.js';
 import { sshReport } from './ssh.js';
 import { setup, viewing, subtitles, suggestions, languages } from './companion.js';
 import type { User } from '../db/repo.js';
+import { linkConflict } from '../db/requestOwnership.js';
 import { pingAll } from '../integrations/index.js';
 import { limitStatus, resetLimits } from './abuse.js';
 import { userLabel } from './context.js';
@@ -203,7 +204,7 @@ const createJellyfinAccount = defineTool({
 const linkUser = defineTool({
   name: 'link_user',
   description:
-    'Verknüpft einen WhatsApp-Nutzer mit seinen Konten (Jellyfin-/Plex-/Silo-Benutzername, Jellyseerr-User-ID, Ombi-Name). Jellyfin-ID und Seerr-ID werden automatisch über den Namen gesucht.',
+    'Verknüpft einen WhatsApp-Nutzer mit seinen Konten. Jellyfin-ID wird über den Namen gesucht. Jellyseerr-ID und Ombi-Name nur bei ausdrücklich bestätigtem Konto setzen.',
   schema: z.object({
     user: userRef,
     displayName: z.string().optional(),
@@ -211,8 +212,8 @@ const linkUser = defineTool({
     plexUsername: z.string().optional(),
     siloUsername: z.string().optional(),
     email: z.string().trim().optional().describe('E-Mail-Adresse des Nutzers (braucht Silo zum Anlegen eines Kontos)'),
-    seerrUserId: z.number().int().optional(),
-    ombiUsername: z.string().optional(),
+    seerrUserId: z.number().int().positive().optional(),
+    ombiUsername: z.string().trim().min(1).optional(),
   }),
   async run(a, ctx) {
     const u = resolveUser(ctx, a.user);
@@ -239,11 +240,8 @@ const linkUser = defineTool({
       }
     }
     if (a.seerrUserId) patch.seerr_user_id = a.seerrUserId;
-    else if (ctx.services.seerr && (a.jellyfinUsername || a.plexUsername || a.siloUsername)) {
-      const su = await ctx.services.seerr.findUserByName((a.jellyfinUsername ?? a.plexUsername ?? a.siloUsername)!);
-      if (su) patch.seerr_user_id = su.id;
-      else notes.push('Kein passender Jellyseerr-User gefunden');
-    }
+    const conflict = linkConflict(ctx.repo, u.id, patch);
+    if (conflict) throw new ToolError(conflict);
     ctx.repo.updateUser(u.id, patch);
     return { ok: true, user: userOverview(ctx.repo.getUser(u.id)!), notes };
   },

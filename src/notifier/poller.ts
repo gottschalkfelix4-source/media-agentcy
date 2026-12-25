@@ -6,8 +6,7 @@ import { morning, playbackReview, ticketReview } from './support.js';
 import { reviewInfra } from './infra.js';
 import { notifyAdmins, userLabel, type AppContext } from '../agent/context.js';
 import type { BotRequest, Watch } from '../db/repo.js';
-import { normalizeTitle } from '../integrations/http.js';
-import type { SeerrRequest } from '../integrations/seerr.js';
+import { linkedOwner, ombiKey, ombiParentOrder, ownsRequest, sameMedia, seerrKey, seerrRef } from '../db/requestOwnership.js';
 import { syncRequests } from './requestSync.js';
 import { maybeSendDigest } from './digest.js';
 import { checkDisruptions } from './outage.js';
@@ -15,7 +14,7 @@ import { checkStuckRequests } from './stuck.js';
 import { checkCleanupOffers } from './cleanup.js';
 import { availabilityKey, ticketFinalKey } from './notifications.js';
 import { resolveRequestTickets } from '../agent/tickets.js';
-import type { OmbiTvRequest } from '../integrations/ombi.js';
+import type { OmbiMovieRequest, OmbiTvRequest } from '../integrations/ombi.js';
 
 type Job = [name: string, minutes: number, group: string, run: () => Promise<unknown>];
 
@@ -48,8 +47,8 @@ export class Poller {
       ...(this.ctx.config.ACCOUNT_SYNC ? [['accounts', 360, 'requests', () => syncAccounts(this.ctx, true)] as Job] : []),
       ['request-sync', interval, 'requests', () => this.syncRequests()],
       ['bot-requests', interval, 'requests', () => this.checkBotRequests()],
-      ['seerr', interval, 'requests', () => this.checkSeerr()],
-      ['ombi', interval, 'requests', () => this.checkOmbi()],
+      ['seerr', interval, 'requests', () => this.checkBotRequests('seerr')],
+      ['ombi', interval, 'requests', () => this.checkBotRequests('ombi')],
       ['watches', 2, 'repair', () => this.checkWatches()],
       ['stuck-requests', 360, 'requests', () => this.stuckRequests()],
       ['cleanup', 60, 'library', () => checkCleanupOffers(this.ctx, (u, e, t) => this.notify(u, 'cleanup:' + e, e, t, { dedupe: 'once' }))],
@@ -115,7 +114,7 @@ export class Poller {
     return jobs.every(([name]) => this.history.get(name)?.[0]?.ok);
   }
 
-  private notify(userId: number, key: string, event: string, template: string, opts: { dedupe?: 'once' | number; markKeys?: string[] } = {}) {
+  private notify(userId: number, key: string, event: string, template: string, opts: { dedupe?: 'once' | number; markKeys?: string[]; requestId?: number } = {}) {
     this.ctx.notify.notify({ userId, key, event, template, ...opts });
   }
 
@@ -150,8 +149,8 @@ export class Poller {
     const { repo } = this.ctx;
     const lastFull = repo.getKv('requests_full_sync');
     const links = repo
-      .listUsers('active')
-      .map((u) => [u.id, u.seerr_user_id, u.ombi_username, u.jellyfin_username, u.plex_username, u.silo_username].join('|'))
+      .listUsers()
+      .map((u) => [u.id, u.status, u.seerr_user_id, u.ombi_username].join('|'))
       .join(',');
     const full = !lastFull || Date.now() - Date.parse(lastFull) > 3_600_000 || repo.getKv('requests_sync_links') !== links;
     const res = await syncRequests(this.ctx, { full });
@@ -162,114 +161,79 @@ export class Poller {
     if (res.errors.length) throw new Error(res.errors.join('; '));
   }
 
-  private async checkBotRequests() {
-    const { seerr, ombi } = this.ctx.services;
-    const pending = this.ctx.repo.pendingBotRequests();
-    if (!pending.length) return;
-    let ombiMovies: Awaited<ReturnType<NonNullable<typeof ombi>['movieRequests']>> | undefined;
-    let ombiTv: Awaited<ReturnType<NonNullable<typeof ombi>['tvRequests']>> | undefined;
-
-    for (const r of pending) {
+  /** All three jobs use the same local order and ownership checks. No independent web broadcast. */
+  private async checkBotRequests(webSource?: BotRequest['source']) {
+    const { repo, services } = this.ctx;
+    const { seerr, ombi } = services;
+    let movies: Promise<OmbiMovieRequest[]> | undefined;
+    let tv: Promise<OmbiTvRequest[]> | undefined;
+    for (const r of repo.pendingBotRequests()) {
+      if (webSource ? r.via !== 'web' || r.source !== webSource : r.via !== null) continue;
+      if (!ownsRequest(repo, r)) continue;
       let status: number | undefined;
-      if (r.source === 'seerr' && seerr && r.tmdb_id) {
-        const d = await seerr.details(r.media_type, r.tmdb_id).catch(() => undefined);
-        status = d?.mediaInfo?.status;
-      } else if (r.source === 'ombi' && ombi) {
-        status = await this.ombiStatus(r, async () => (ombiMovies ??= await ombi.movieRequests()), async () => (ombiTv ??= await ombi.tvRequests())).catch(() => undefined);
-      }
-      if (status === AVAILABLE) {
-        const tickets = resolveRequestTickets(this.ctx.repo, r.user_id, { tmdbId: r.tmdb_id, title: r.title });
-        const { event, template } = this.availableEvent(r.title, r.media_type, false);
-        this.notify(r.user_id, availabilityKey(r.title, r.tmdb_id, r.media_type), event, template, { markKeys: tickets.map(ticketFinalKey) });
-        this.ctx.repo.markBotRequestNotified(r.id);
-        if (r.external_id) this.ctx.repo.markNotified(r.source, r.external_id, r.user_id);
-      } else if (status === PARTIAL && r.media_type === 'tv' && !this.ctx.repo.wasNotified('partial', String(r.id), r.user_id)) {
-        const { event, template } = this.availableEvent(r.title, r.media_type, true);
-        this.notify(r.user_id, `partial:${r.id}`, event, template, { dedupe: 'once' });
-        this.ctx.repo.markNotified('partial', String(r.id), r.user_id);
-      }
-    }
-  }
-
-  private async ombiStatus(
-    r: BotRequest,
-    movies: () => Promise<{ theMovieDbId: number; title: string; available: boolean }[]>,
-    tv: () => Promise<OmbiTvRequest[]>,
-  ) {
-    if (r.media_type === 'movie') {
-      // tmdb first: an older request for a remake with the same title must not count.
-      const list = await movies();
-      const m = r.tmdb_id ? list.find((x) => x.theMovieDbId === r.tmdb_id) : list.find((x) => normalizeTitle(x.title) === normalizeTitle(r.title));
-      return m?.available ? AVAILABLE : undefined;
-    }
-    const t = (await tv()).find((x) => normalizeTitle(x.title) === normalizeTitle(r.title));
-    if (!t?.childRequests?.length) return undefined;
-    if (t.childRequests.every((c) => c.available)) return AVAILABLE;
-    if (t.childRequests.some((c) => c.available || c.seasonRequests?.some((se) => se.episodes?.some((e) => e.available)))) return PARTIAL;
-    return undefined;
-  }
-
-  /** Requests made on the Jellyseerr website by linked users. */
-  private async checkSeerr() {
-    const { seerr } = this.ctx.services;
-    if (!seerr) return;
-    const { repo } = this.ctx;
-    const requests = await seerr.recentRequests('available', 100);
-    const bootstrap = !repo.getKv('seerr_bootstrapped');
-    const botRequestIds = new Set(repo.pendingBotRequests().filter((b) => b.source === 'seerr').map((b) => b.external_id));
-
-    for (const req of requests as SeerrRequest[]) {
-      if (req.media.status !== AVAILABLE) continue;
-      const users = repo.usersBySeerrId(req.requestedBy.id);
-      for (const u of users) {
-        const key = String(req.id);
-        if (repo.wasNotified('seerr', key, u.id)) continue;
-        if (bootstrap || botRequestIds.has(key)) { repo.markNotified('seerr', key, u.id); continue; }
-        const tickets = resolveRequestTickets(repo, u.id, { tmdbId: req.media.tmdbId });
-        const title = await seerr.title(req.media.mediaType, req.media.tmdbId).catch(() => undefined);
-        const { event, template } = this.availableEvent(title ?? 'deine Anfrage', req.media.mediaType, false);
-        this.notify(u.id, availabilityKey(title, req.media.tmdbId, req.media.mediaType), event, template, { markKeys: tickets.map(ticketFinalKey) });
-        repo.markNotified('seerr', key, u.id);
-      }
-    }
-    if (bootstrap) repo.setKv('seerr_bootstrapped', new Date().toISOString());
-  }
-
-  /** Requests made on the Ombi website by linked users. */
-  private async checkOmbi() {
-    const { ombi } = this.ctx.services;
-    if (!ombi) return;
-    const { repo } = this.ctx;
-    const bootstrap = !repo.getKv('ombi_bootstrapped');
-    const movies = await ombi.movieRequests();
-    for (const m of movies) {
-      if (!m.available || !m.requestedUser?.userName) continue;
-      for (const u of repo.usersByOmbiName(m.requestedUser.userName)) {
-        const key = `movie:${m.id}`;
-        if (repo.wasNotified('ombi', key, u.id)) continue;
-        if (bootstrap || repo.botRequestsForUser(u.id, 50).some((b) => b.tmdb_id === m.theMovieDbId)) { repo.markNotified('ombi', key, u.id); continue; }
-        const tickets = resolveRequestTickets(repo, u.id, { tmdbId: m.theMovieDbId, title: m.title });
-        const { event, template } = this.availableEvent(m.title, 'movie', false);
-        this.notify(u.id, availabilityKey(m.title, m.theMovieDbId, 'movie'), event, template, { markKeys: tickets.map(ticketFinalKey) });
-        repo.markNotified('ombi', key, u.id);
-      }
-    }
-    const tv = await ombi.tvRequests();
-    for (const t of tv) {
-      for (const c of t.childRequests ?? []) {
-        if (!c.available || !c.requestedUser?.userName) continue;
-        for (const u of repo.usersByOmbiName(c.requestedUser.userName)) {
-          const key = `tv:${c.id}`;
-          if (repo.wasNotified('ombi', key, u.id)) continue;
-          if (bootstrap || repo.botRequestsForUser(u.id, 50).some((b) => normalizeTitle(b.title) === normalizeTitle(t.title))) { repo.markNotified('ombi', key, u.id); continue; }
-          const tickets = resolveRequestTickets(repo, u.id, { title: t.title });
-          const { event, template } = this.availableEvent(t.title, 'tv', false);
-          this.notify(u.id, availabilityKey(t.title, t.externalProviderId, 'tv'), event, template, { markKeys: tickets.map(ticketFinalKey) });
-          repo.markNotified('ombi', key, u.id);
+      try {
+        if (r.source === 'seerr' && seerr && r.tmdb_id && r.external_id) {
+          const req = await seerr.getRequest(Number(r.external_id));
+          if (String(req.id) !== r.external_id || !sameMedia(r, seerrRef(req)) || ![2, 5].includes(req.status)) continue;
+          if (r.via === 'web' && seerrKey(req.requestedBy?.id) !== r.owner_key) continue;
+          status = req.media.status;
+          if (status === PARTIAL && req.seasons?.length) {
+            const info = await seerr.details(r.media_type, r.tmdb_id);
+            const relevant = req.seasons.map(s => info.mediaInfo?.seasons?.find(x => x.seasonNumber === s.seasonNumber)?.status);
+            if (relevant.every(s => s === AVAILABLE)) status = AVAILABLE;
+            else if (!relevant.some(s => s === PARTIAL || s === AVAILABLE)) continue;
+          }
+        } else if (r.source === 'ombi' && ombi) {
+          status = r.media_type === 'movie'
+            ? this.ombiMovieStatus(r, await (movies ??= ombi.movieRequests()))
+            : this.ombiTvStatus(r, await (tv ??= ombi.tvRequests()));
         }
+      } catch {
+        this.ctx.logger.warn({ request: r.id, source: r.source }, 'Anfrage konnte nicht verifiziert werden');
+        continue;
+      }
+      const current = repo.getBotRequest(r.id);
+      if (services !== this.ctx.services || !current || current.notified_at || !ownsRequest(repo, current)) continue;
+      if (status === AVAILABLE) {
+        const tickets = resolveRequestTickets(repo, r.user_id, { tmdbId: r.tmdb_id, title: r.title });
+        const { event, template } = this.availableEvent(r.title, r.media_type, false);
+        this.notify(r.user_id, availabilityKey(r.title, r.tmdb_id, r.media_type), event, template,
+          { requestId: r.id, markKeys: tickets.map(ticketFinalKey) });
+        repo.markBotRequestNotified(r.id);
+        if (r.external_id) repo.markNotified(r.source, r.external_id, r.user_id);
+      } else if (status === PARTIAL && r.media_type === 'tv' && !repo.wasNotified('partial', String(r.id), r.user_id)) {
+        const { event, template } = this.availableEvent(r.title, r.media_type, true);
+        this.notify(r.user_id, `partial:${r.id}`, event, template, { dedupe: 'once', requestId: r.id });
+        repo.markNotified('partial', String(r.id), r.user_id);
       }
     }
-    if (bootstrap) repo.setKv('ombi_bootstrapped', new Date().toISOString());
+  }
+
+  private matchesOmbi(r: BotRequest, id: number, tmdb: number | undefined, login?: string, parentId?: number) {
+    if ((tmdb || null) !== r.tmdb_id || !Number.isSafeInteger(id) || id <= 0) return false;
+    if (r.via === 'web') return r.external_id === r.media_type + ':' + id && ombiKey(login) === r.owner_key;
+    if (r.external_id === String(id)) return true;
+    if (r.external_id && r.external_id !== String(parentId)) return false;
+    // Without an exact child id, require both an exact media id and the linked requester.
+    const key = ombiKey(login);
+    return !!tmdb && !!key && linkedOwner(this.ctx.repo, key)?.id === r.user_id;
+  }
+
+  private ombiMovieStatus(r: BotRequest, movies: OmbiMovieRequest[]) {
+    const matches = movies.filter(m => !m.denied && this.matchesOmbi(r, m.id, m.theMovieDbId, m.requestedUser?.userName));
+    return matches.length === 1 && matches[0].available ? AVAILABLE : undefined;
+  }
+
+  private ombiTvStatus(r: BotRequest, tv: OmbiTvRequest[]) {
+    const matches = tv.flatMap(t => {
+      if (r.via === 'web' && ombiParentOrder(this.ctx.repo, t.id, t.externalProviderId)) return [];
+      return (t.childRequests ?? []).filter(c =>
+        !c.denied && this.matchesOmbi(r, c.id, t.externalProviderId, c.requestedUser?.userName, t.id));
+    });
+    if (matches.length !== 1) return;
+    const child = matches[0];
+    if (child.available) return AVAILABLE;
+    if (child.seasonRequests?.some(s => s.episodes?.some(e => e.available))) return PARTIAL;
   }
 
   /** Auto-fix follow-up: notify the user when the replaced/missing file is there again. */

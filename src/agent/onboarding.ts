@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import type { User } from '../db/repo.js';
+import { linkConflict, seerrKey } from '../db/requestOwnership.js';
 import type { AppContext } from './context.js';
 
 /**
@@ -73,11 +74,12 @@ export async function onboardUser(ctx: AppContext, user: User): Promise<OnboardR
   if (seerr && !user.seerr_user_id) {
     try {
       const imported = await seerr.importFromJellyfin([created.id]);
-      const su = imported.find((u) => u.jellyfinUsername?.toLowerCase() === created.name.toLowerCase()) ?? imported[0] ?? (await seerr.findUserByName(created.name));
-      if (su) {
+      const matches = imported.filter(u => u.jellyfinUsername?.toLowerCase() === created.name.toLowerCase());
+      const su = matches[0];
+      if (matches.length === 1 && seerrKey(su.id) && !repo.getUser(user.id)?.seerr_user_id && !linkConflict(repo, user.id, { seerr_user_id: su.id })) {
         repo.updateUser(user.id, { seerr_user_id: su.id });
         result.seerrUserId = su.id;
-      }
+      } else result.errors.push('Jellyseerr-Konto konnte nicht eindeutig zugeordnet werden. Bitte die Verknüpfung prüfen.');
     } catch (err) {
       result.errors.push(`Jellyseerr-Import: ${(err as Error).message}`);
     }

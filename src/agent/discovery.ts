@@ -94,7 +94,7 @@ export async function checkFollows(ctx: AppContext) {
       if (message) {
         const text = row.title + ' · ' + message + '.';
         ctx.notify.notify({ userId: row.user_id, key: available ? availabilityKey(row.title,row.tmdb,row.type) : 'follow:' + row.type + row.tmdb + message,
-          template: text, event: text, mode: 'template' });
+          follow: { type: row.type, tmdb: row.tmdb }, template: text, event: text, mode: 'template' });
       }
       db.prepare('UPDATE follows SET state=? WHERE user_id=? AND type=? AND tmdb=?').run(JSON.stringify(next), ...args);
     } catch { errors++; }

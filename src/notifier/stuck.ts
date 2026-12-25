@@ -2,6 +2,7 @@ import { notifyAdmins, userLabel, type AppContext } from '../agent/context.js';
 import { checkRequest, requestFix } from '../agent/requestTools.js';
 import type { ToolContext } from '../agent/tool.js';
 import type { BotRequest } from '../db/repo.js';
+import { ownsRequest } from '../db/requestOwnership.js';
 
 /**
  * Stuck requests: open requests older than STUCK_REQUEST_DAYS are diagnosed once a day (same logic as the
@@ -41,7 +42,7 @@ export async function checkStuckRequests(ctx: AppContext): Promise<StuckResult> 
   const seen = new Set<string>();
   const due = repo
     .pendingBotRequests()
-    .filter((r): r is BotRequest & { tmdb_id: number } => !!r.tmdb_id && ageDays(r.created_at) >= days)
+    .filter((r): r is BotRequest & { tmdb_id: number } => !!r.tmdb_id && ageDays(r.created_at) >= days && ownsRequest(repo, r))
     .filter((r) => {
       const last = repo.getKv(`stuck_check:${r.id}`);
       return !last || Date.now() - Date.parse(last) > RECHECK_MS;

@@ -471,7 +471,7 @@ function ProfileTab({ d }: { d: UserDetail }) {
               <Input inputMode="numeric" value={form.seerr_user_id} onChange={(e) => set('seerr_user_id')(e.target.value.replace(/\D/g, ''))} placeholder="Benutzer-ID" />
             )}
           </Field>
-          <Field label="Ombi-Benutzer">
+          <Field label="Ombi-Benutzer" help="Für Webanfragen ist der eindeutige Ombi-Anmeldename erforderlich.">
             <Input value={form.ombi_username} onChange={(e) => set('ombi_username')(e.target.value)} />
           </Field>
         </div>
@@ -550,7 +550,7 @@ function RequestsTab({ d }: { d: UserDetail }) {
           <li key={r.id} className="flex items-center gap-3 px-4 py-3">
             <Badge tone={r.media_type === 'movie' ? 'info' : 'violet'}>{r.media_type === 'movie' ? 'Film' : 'Serie'}</Badge>
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{r.title}</span>
-            {r.notified_at ? <Badge tone="ok">Verfügbar & benachrichtigt</Badge> : <Badge tone="warn">Wartet</Badge>}
+            {!r.owner_verified ? <Badge tone="warn">Ungeklärt · kein Versand</Badge> : r.notified_at ? <Badge tone="ok">Verfügbar</Badge> : <Badge tone="warn">Wartet</Badge>}
             <RelTime value={r.created_at} className="w-24 text-right text-xs text-fg-3" />
           </li>
         ))}

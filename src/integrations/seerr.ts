@@ -164,11 +164,6 @@ export class SeerrClient {
     return this.api.post<SeerrRequest>(`/request/${seg(id)}/retry`);
   }
 
-  async recentRequests(filter: 'all' | 'available' | 'processing' | 'pending' = 'all', take = 100) {
-    const res = await this.api.get<{ results: SeerrRequest[] }>('/request', { take, skip: 0, filter, sort: 'modified' });
-    return res.results;
-  }
-
   /** All requests, newest first. Used to import requests made on the website. */
   async allRequests(maxPages = 20, take = 100) {
     const out: SeerrRequest[] = [];
@@ -190,13 +185,5 @@ export class SeerrClient {
   /** Creates Seerr users for Jellyfin accounts (only works when Seerr uses Jellyfin/Emby as media server). */
   async importFromJellyfin(jellyfinUserIds: string[]) {
     return this.api.post<{ id: number; jellyfinUsername?: string }[]>('/user/import-from-jellyfin', { jellyfinUserIds });
-  }
-
-  async findUserByName(name: string) {
-    const n = name.toLowerCase();
-    const users = await this.users();
-    return users.find((u) =>
-      [u.jellyfinUsername, u.plexUsername, u.username, u.displayName, u.email].some((v) => v?.toLowerCase() === n),
-    );
   }
 }

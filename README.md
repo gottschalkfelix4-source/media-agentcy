@@ -31,7 +31,7 @@ Unter **Aufgaben** findest du offene Freigaben, überfällige Anfragen, Versandp
 | 🔔 **Benachrichtigungen** | Sobald eine Anfrage verfügbar ist, bekommt der Nutzer eine persönliche WhatsApp, auch für Anfragen von der Jellyseerr-Webseite. Die Nachricht sagt nur „jetzt verfügbar“, ohne Jellyfin und Plex zu unterscheiden. Mehrere Ereignisse für denselben Nutzer werden gebündelt, und der Bot fasst doppelte Ereignisse zusammen – auch wenn Anfrage, Webseite und Auto-Fix gleichzeitig fertig werden |
 | ⏳ **Hängende Anfragen** | Liegt eine Anfrage länger als 3 Tage, prüft der Bot sie selbst und stößt an, was er kann (neu suchen, Mediathek einlesen, Anfrage wiederholen). Du bekommst eine Sammelnachricht: was er angestoßen hat und was dich braucht |
 | 🧹 **Aufräumen** | Hat ein Nutzer einen Film oder eine beendete Serie selbst angefragt und komplett geschaut und hat sie sonst niemand offen, fragt der Bot ihn (höchstens einmal pro Woche), ob sie gelöscht werden kann. Bei Ja bekommst du eine Freigabe-Nachricht und gibst per Chat „löschen“ oder „behalten“. Erst dann entfernt der Bot den Titel samt Dateien aus Radarr/Sonarr und Jellyseerr. Gefragt wird frühestens `CLEANUP_AFTER_DAYS` Tage (Standard 7) nach dem letzten Schauen. Beides lässt sich in der Web-Oberfläche unter Einstellungen → Aufräumen ändern, abschalten mit `CLEANUP_OFFERS=false` |
-| 🌐 **Webseiten-Anfragen zuordnen** | Anfragen von der Jellyseerr-/Ombi-Webseite landen automatisch beim richtigen Nutzer (über Jellyseerr-ID, Jellyfin-, Plex- oder Ombi-Name) und erscheinen unter *Anfragen*. Schon Fertiges wird still abgelegt, Wartendes gemeldet, sobald es da ist |
+| 🌐 **Webanfragen zuordnen** | Für Webanfragen zählt nur die eindeutig verknüpfte Jellyseerr-ID oder der eindeutig verknüpfte Ombi-Anmeldename. Bei unklarer Zuordnung bleibt der Versand gesperrt. |
 | 🎟️ **Zugang einrichten** | Beim Freischalten legt der Bot auf Wunsch ein Jellyfin-Konto an, übernimmt es nach Jellyseerr und schickt dem Nutzer Benutzername, Passwort und App-Anleitung per WhatsApp. Für Silo genauso: Fehlt die E-Mail-Adresse, die Silo verlangt, fragt der Bot den Nutzer im Chat danach. Das Passwort geht nie durch die KI |
 | 🚧 **Störungen & Wartung** | Ist Jellyfin, Plex oder Silo nicht erreichbar, merkt der Bot das, sagt dir Bescheid und beantwortet Nutzer mit einem festen Hinweis statt Tickets und Diagnosen. Wartung kündigst du per Klick oder im Admin-Chat an. Danach bekommen alle Betroffenen eine Entwarnung |
 | 📬 **Wochenrückblick** | Einmal pro Woche „Neu auf dem Server“: neue Filme und Folgen als feste Nachricht ohne KI-Kosten. Nutzer bestellen ihn mit „Wochenrückblick aus“ ab |
@@ -167,12 +167,18 @@ Als URLs funktionieren die internen Adressen, z. B. `http://192.168.1.10:8096` f
 
 1. Schreib dem Bot von deiner Admin-Nummer „Hi“. Du wirst automatisch als Admin angelegt.
 2. Schreibt eine neue Nummer, bekommst du „🆕 Neue Nummer …“ per WhatsApp, und sie erscheint in der Oberfläche unter **Nutzer**.
-3. Freischalten per Klick oder im Admin-Chat, z. B. *„Schalte #2 frei, das ist Max, Jellyfin-User max“*. Der Agent schaltet frei, verknüpft Jellyfin- und Jellyseerr-Konto und begrüßt Max.
+3. Freischalten per Klick oder im Admin-Chat, z. B. *„Schalte #2 frei, das ist Max, Jellyfin-User max“*. Ein bestehendes Jellyseerr-Konto verknüpfst du über seine Benutzer-ID.
 4. Hat die Person noch kein Konto: *„Schalte #3 frei und leg ihr ein Jellyfin-Konto an“* oder im Nutzer-Detail **Jellyfin-Konto anlegen**. Der Bot erstellt das Konto, übernimmt es nach Jellyseerr und schickt die Zugangsdaten samt App-Anleitung per WhatsApp. Mit **Einstellungen → Neue Nutzer → Jellyfin-Konto automatisch anlegen** passiert das bei jeder Freischaltung. Legst du jemanden selbst unter **Nutzer → Nutzer hinzufügen** an, gibt es dafür einen Schalter im Dialog (standardmäßig an): Konto, Zugangsdaten und Begrüßung gehen dann sofort raus.
 
 **Oder alle auf einmal importieren:** **Nutzer** → **Aus Medienserver importieren**. Die Seite listet alle Konten aus Jellyfin, Plex, Silo und Jellyseerr. Konten derselben Person werden zusammengeführt (über Jellyseerr, Benutzername oder E-Mail). Du trägst nur noch die WhatsApp-Nummern ein (mit Ländervorwahl, z. B. `+49 151 …`) und klickst **Importieren**. Optional schreibt der Bot jedem eine kurze Begrüßung. Ist eine Nummer schon angelegt, werden nur die Konten verknüpft. Plex-Nutzer kommen von plex.tv (dein Konto und die Freunde, mit denen du den Server teilst).
 
-Verknüpfte Konten lohnen sich: Anfragen laufen dann im Namen des Nutzers, Anfragen von der Jellyseerr-Webseite werden auch gemeldet, und die Wiedergabe-Diagnose sieht die Sessions des Nutzers.
+### Wer erhält eine Verfügbarkeitsmeldung?
+
+Bei einer Bestellung im Chat bleibt die Anfrage an diesen Chat gebunden, auch wenn sie auf der Webseite unter dem API-Konto erscheint. Eine Statusfrage oder ein Reparaturversuch erzeugt kein Abo. Die persönliche Merkliste bleibt unabhängig davon.
+
+Für Webanfragen wählst du unter **Nutzer** das Jellyseerr-Konto aus oder trägst den Ombi-Anmeldenamen ein. Gleiche Namen bei Jellyfin, Plex und Silo reichen dafür nicht aus. Prüfe beim Nutzerimport die vorgeschlagenen Konten vor dem Speichern. Der automatische Kontenabgleich ergänzt keine Jellyseerr-ID anhand ähnlicher Namen.
+
+Unter **Anfragen → Ungeklärt** siehst du gespeicherte Anfragen ohne sichere Zuordnung. Prüfe die Verknüpfung und wähle **Jetzt abgleichen**. Bereits zugeordnete Webanfragen wechseln beim Umhängen eines Kontos nicht zu einer anderen Nummer. Beim ersten Start nach dem Update werden alte Webeinträge erneut abgeglichen. Bot-Einträge ohne protokollierte Bestellung bleiben gesperrt. Noch ausstehende alte Verfügbarkeitsmeldungen ohne prüfbaren Bezug werden verworfen. Andere Hinweise in derselben Sammelnachricht bleiben erhalten.
 
 ### Updates
 

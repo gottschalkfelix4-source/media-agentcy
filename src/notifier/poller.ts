@@ -6,8 +6,9 @@ import { morning, playbackReview, ticketReview } from './support.js';
 import { reviewInfra } from './infra.js';
 import { notifyAdmins, userLabel, type AppContext } from '../agent/context.js';
 import type { BotRequest, Watch } from '../db/repo.js';
-import { linkedOwner, ombiKey, ombiParentOrder, ownsRequest, sameMedia, seerrKey, seerrRef } from '../db/requestOwnership.js';
-import { syncRequests } from './requestSync.js';
+import { hasRequestOwner, linkedOwner, ombiKey, ombiParentOrder, ownsRequest, sameMedia, seerrKey, seerrRef } from '../db/requestOwnership.js';
+import { ApiError } from '../integrations/http.js';
+import { requestBatch, syncRequests, type RequestBatch } from './requestSync.js';
 import { maybeSendDigest } from './digest.js';
 import { checkDisruptions } from './outage.js';
 import { checkStuckRequests } from './stuck.js';
@@ -38,6 +39,7 @@ export class Poller {
 
   private jobs(): Job[] {
     const interval = Math.max(1, this.ctx.config.NOTIFY_POLL_MINUTES);
+    const batch = requestBatch(this.ctx.services);
     return [
       ['health', 1, 'health', () => checkDisruptions(this.ctx)],
       ['infra', 0.5, 'infra', async () => reviewInfra(this.ctx)],
@@ -45,13 +47,14 @@ export class Poller {
       ['playback', 10, 'support', () => playbackReview(this.ctx)],
       ['morning', 15, 'support', () => morning(this.ctx)],
       ...(this.ctx.config.ACCOUNT_SYNC ? [['accounts', 360, 'requests', () => syncAccounts(this.ctx, true)] as Job] : []),
-      ['request-sync', interval, 'requests', () => this.syncRequests()],
-      ['bot-requests', interval, 'requests', () => this.checkBotRequests()],
-      ['seerr', interval, 'requests', () => this.checkBotRequests('seerr')],
-      ['ombi', interval, 'requests', () => this.checkBotRequests('ombi')],
+      ['request-sync', interval, 'requests', () => this.syncRequests(batch)],
+      ['bot-requests', interval, 'requests', () => this.checkBotRequests(batch)],
+      ['seerr', interval, 'requests', () => this.checkBotRequests(batch, 'seerr')],
+      ['ombi', interval, 'requests', () => this.checkBotRequests(batch, 'ombi')],
       ['watches', 2, 'repair', () => this.checkWatches()],
       ['stuck-requests', 360, 'requests', () => this.stuckRequests()],
-      ['cleanup', 60, 'library', () => checkCleanupOffers(this.ctx, (u, e, t) => this.notify(u, 'cleanup:' + e, e, t, { dedupe: 'once' }))],
+      ['cleanup', 60, 'library', () => checkCleanupOffers(this.ctx, (userId, event, template, requestId, offerId) =>
+        this.ctx.notify.notify({ userId, key: 'cleanup:' + offerId, event, template, requestId, dedupe: 'once' }))],
       ['digest', 15, 'library', () => maybeSendDigest(this.ctx)],
       ['follows', 60, 'library', () => checkFollows(this.ctx)],
       ['audit', 360, 'library', () => auditLibrary(this.ctx)],
@@ -140,12 +143,16 @@ export class Poller {
     await checkStuckRequests(this.ctx);
   }
 
-  /**
-   * Website requests → bot_requests (before the checks, so already finished requests of newly linked users are
-   * stored as done instead of being announced). A full pass hourly and whenever account links changed,
-   * otherwise only the newest 100.
-   */
-  private async syncRequests() {
+  /** Manual import uses the same lock but never starts delivery. */
+  async syncWebsite() {
+    if (this.lanes.has('requests')) return;
+    this.lanes.add('requests');
+    try { return await syncRequests(this.ctx, { full: true }); }
+    finally { this.lanes.delete('requests'); }
+  }
+
+  /** Refresh all pages hourly and whenever links change. Otherwise only read the latest 100. */
+  private async syncRequests(batch: RequestBatch) {
     const { repo } = this.ctx;
     const lastFull = repo.getKv('requests_full_sync');
     const links = repo
@@ -153,7 +160,7 @@ export class Poller {
       .map((u) => [u.id, u.status, u.seerr_user_id, u.ombi_username].join('|'))
       .join(',');
     const full = !lastFull || Date.now() - Date.parse(lastFull) > 3_600_000 || repo.getKv('requests_sync_links') !== links;
-    const res = await syncRequests(this.ctx, { full });
+    const res = await syncRequests(this.ctx, { full, batch });
     if (full && !res.errors.length) {
       repo.setKv('requests_full_sync', new Date().toISOString());
       repo.setKv('requests_sync_links', links);
@@ -162,20 +169,33 @@ export class Poller {
   }
 
   /** All three jobs use the same local order and ownership checks. No independent web broadcast. */
-  private async checkBotRequests(webSource?: BotRequest['source']) {
+  private async checkBotRequests(batch: RequestBatch, webSource?: BotRequest['source']) {
     const { repo, services } = this.ctx;
-    const { seerr, ombi } = services;
-    let movies: Promise<OmbiMovieRequest[]> | undefined;
-    let tv: Promise<OmbiTvRequest[]> | undefined;
+    if (batch.services !== services) return;
+    const { seerr } = services;
+    const { ombi } = batch;
+    let failures = 0;
     for (const r of repo.pendingBotRequests()) {
       if (webSource ? r.via !== 'web' || r.source !== webSource : r.via !== null) continue;
-      if (!ownsRequest(repo, r)) continue;
+      if (!services[r.source] || !hasRequestOwner(repo, r)) continue;
+      if (r.source_issue && r.source === 'seerr' && !batch.retrySeerr.has(r.id)) continue;
       let status: number | undefined;
       try {
         if (r.source === 'seerr' && seerr && r.tmdb_id && r.external_id) {
-          const req = await seerr.getRequest(Number(r.external_id));
-          if (String(req.id) !== r.external_id || !sameMedia(r, seerrRef(req)) || ![2, 5].includes(req.status)) continue;
-          if (r.via === 'web' && seerrKey(req.requestedBy?.id) !== r.owner_key) continue;
+          const req = await seerr.getRequest(Number(r.external_id)).catch(err => {
+            if (!(err instanceof ApiError) || err.status !== 404) throw err;
+            return undefined;
+          });
+          if (services !== this.ctx.services) return;
+          if (!req) { repo.setRequestIssue(r, 'missing'); continue; }
+          if (String(req.id) !== r.external_id || !sameMedia(r, seerrRef(req)) ||
+              (r.via === 'web' && seerrKey(req.requestedBy?.id) !== r.owner_key)) {
+            repo.setRequestIssue(r, 'mismatch');
+            continue;
+          }
+          if (req.status === 3) { repo.setRequestIssue(r, 'declined'); continue; }
+          repo.setRequestIssue(r, null);
+          if (![2, 5].includes(req.status)) continue;
           status = req.media.status;
           if (status === PARTIAL && req.seasons?.length) {
             const info = await seerr.details(r.media_type, r.tmdb_id);
@@ -184,11 +204,17 @@ export class Poller {
             else if (!relevant.some(s => s === PARTIAL || s === AVAILABLE)) continue;
           }
         } else if (r.source === 'ombi' && ombi) {
-          status = r.media_type === 'movie'
-            ? this.ombiMovieStatus(r, await (movies ??= ombi.movieRequests()))
-            : this.ombiTvStatus(r, await (tv ??= ombi.tvRequests()));
+          const result = r.media_type === 'movie'
+            ? this.ombiMovieStatus(r, await ombi.movieRequests())
+            : this.ombiTvStatus(r, await ombi.tvRequests());
+          if (services !== this.ctx.services) return;
+          if (result === undefined) continue;
+          if (result === 'denied') { repo.setRequestIssue(r, 'declined'); continue; }
+          repo.setRequestIssue(r, null);
+          status = result;
         }
       } catch {
+        failures++;
         this.ctx.logger.warn({ request: r.id, source: r.source }, 'Anfrage konnte nicht verifiziert werden');
         continue;
       }
@@ -199,7 +225,7 @@ export class Poller {
         const { event, template } = this.availableEvent(r.title, r.media_type, false);
         this.notify(r.user_id, availabilityKey(r.title, r.tmdb_id, r.media_type), event, template,
           { requestId: r.id, markKeys: tickets.map(ticketFinalKey) });
-        repo.markBotRequestNotified(r.id);
+        repo.markBotRequestNotified(r);
         if (r.external_id) repo.markNotified(r.source, r.external_id, r.user_id);
       } else if (status === PARTIAL && r.media_type === 'tv' && !repo.wasNotified('partial', String(r.id), r.user_id)) {
         const { event, template } = this.availableEvent(r.title, r.media_type, true);
@@ -207,6 +233,7 @@ export class Poller {
         repo.markNotified('partial', String(r.id), r.user_id);
       }
     }
+    if (failures) throw new Error(failures === 1 ? 'Eine Anfrage konnte nicht geprüft werden.' : `${failures} Anfragen konnten nicht geprüft werden.`);
   }
 
   private matchesOmbi(r: BotRequest, id: number, tmdb: number | undefined, login?: string, parentId?: number) {
@@ -220,20 +247,23 @@ export class Poller {
   }
 
   private ombiMovieStatus(r: BotRequest, movies: OmbiMovieRequest[]) {
-    const matches = movies.filter(m => !m.denied && this.matchesOmbi(r, m.id, m.theMovieDbId, m.requestedUser?.userName));
-    return matches.length === 1 && matches[0].available ? AVAILABLE : undefined;
+    const matches = movies.filter(m => this.matchesOmbi(r, m.id, m.theMovieDbId, m.requestedUser?.userName));
+    if (matches.length !== 1) return;
+    return matches[0].denied ? 'denied' : matches[0].available ? AVAILABLE : 0;
   }
 
   private ombiTvStatus(r: BotRequest, tv: OmbiTvRequest[]) {
     const matches = tv.flatMap(t => {
       if (r.via === 'web' && ombiParentOrder(this.ctx.repo, t.id, t.externalProviderId)) return [];
       return (t.childRequests ?? []).filter(c =>
-        !c.denied && this.matchesOmbi(r, c.id, t.externalProviderId, c.requestedUser?.userName, t.id));
+        this.matchesOmbi(r, c.id, t.externalProviderId, c.requestedUser?.userName, t.id));
     });
     if (matches.length !== 1) return;
     const child = matches[0];
+    if (child.denied) return 'denied';
     if (child.available) return AVAILABLE;
     if (child.seasonRequests?.some(s => s.episodes?.some(e => e.available))) return PARTIAL;
+    return 0;
   }
 
   /** Auto-fix follow-up: notify the user when the replaced/missing file is there again. */

@@ -1,4 +1,5 @@
 import type { Config } from '../config.js';
+import { validCleanup } from '../db/requestOwnership.js';
 import type { CleanupOffer, Fact, Repo, Ticket, User } from '../db/repo.js';
 import { enabledServices, type Services } from '../integrations/index.js';
 import { disruptionPromptBlock } from '../notifier/outage.js';
@@ -133,8 +134,8 @@ Bei vergessenem Passwort im privaten WhatsApp-Chat /passwort empfehlen. Bei zwei
 - Ist der Titel schon verfügbar: sag es. Ist er schon angefragt: sag es, statt erneut anzufragen.
 ${
   config.REQUEST_CONFIRM
-    ? `- Sonst den wahrscheinlichsten Treffer mit confirm_media zeigen (Cover, Titel und Erscheinungsdatum gehen als Bild raus) und kurz fragen, ob das der richtige ist. Bei mehreren ähnlich passenden Treffern (Remake, gleichnamige Serie) bis zu 3 zeigen und fragen, welcher gemeint ist.
-- request_media erst, wenn der Nutzer in seiner Antwort bestätigt. Sagt er nein: nach Jahr, Schauspielern oder Details fragen und erneut suchen.`
+    ? `- Bei einem Bestellwunsch den passenden Treffer einmal mit confirm_media zeigen. Bei ähnlich passenden Treffern bis zu drei Alternativen in derselben Tool-Runde zeigen. Gewünschte Staffeln im Feld seasons mitgeben.
+- Der Bot fragt selbst nach der Bestätigung und verarbeitet die Auswahl direkt. Keine zweite Bestätigungsfrage, keine Wiederholung desselben Covers und kein zusätzlicher Aufruf von request_media. Bei einer Korrektur gezielt nach einem anderen Treffer suchen.`
     : '- Bei mehreren passenden Treffern kurz nachfragen (Titel + Jahr nennen). Ist eindeutig klar, was gewünscht ist → direkt request_media.'
 }
 - Bei Serien ohne Angabe: alle Staffeln.
@@ -207,7 +208,7 @@ ${user.summary ?? '(erstes Gespräch)'}
 ${ticketsBlock(tickets)}
 
 ## Offene Löschfragen
-${cleanupBlock(repo.openCleanupOffers(user.id))}`;
+${cleanupBlock(repo.openCleanupOffers(user.id).filter(o => validCleanup(repo, o, 'asked')))}`;
 }
 
 export function adminSystemPrompt(config: Config, services: Services, repo: Repo, admin: User) {

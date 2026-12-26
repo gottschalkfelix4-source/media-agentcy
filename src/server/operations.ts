@@ -6,9 +6,9 @@ import type { App } from '../app.js';
 import type { Config } from '../config.js';
 import type { Operations, Simulation } from '../operations.types.js';
 import type { LlmProviders } from '../settings/providers.js';
-import { snapshots } from '../db/backups.js';
+import { lastGoodBackup, snapshots } from '../db/backups.js';
 import { Repo } from '../db/repo.js';
-import { ownsRequest } from '../db/requestOwnership.js';
+import { requestView } from '../db/requestOwnership.js';
 import { openDatabase } from '../db/database.js';
 import { userSystemPrompt, adminSystemPrompt } from '../agent/prompts.js';
 import { userTools } from '../agent/userTools.js';
@@ -36,18 +36,22 @@ export function registerOperations(api: Hono, app: App, profiles: LlmProviders, 
     const decisions = repo.listCleanupOffers(['agreed']);
     for (const offer of decisions) tasks.push({ label:'Löschfreigabe · Angebot ' + offer.id + ' · ' + offer.title, link:'/console' });
     for (const t of repo.listTickets({ statuses: ['escalated'], limit: 200 })) if (!decisions.some(o => o.ticket_id === t.id)) tasks.push({ label: '#' + t.id + ' · ' + t.title, link: '/tickets?id=' + t.id });
+    const view = requestView(repo, ctx.services);
     for (const r of repo.pendingBotRequests()) {
-      if (!ownsRequest(repo, r)) continue;
+      if (view(r).hold_reason) continue;
       if (ctx.config.STUCK_REQUEST_DAYS && Date.now() - Date.parse(r.created_at + 'Z') > ctx.config.STUCK_REQUEST_DAYS * 86400000)
         tasks.push({ label: 'Überfällig · ' + r.title, link: '/requests?q=' + encodeURIComponent(r.title) });
     }
+    const failedDeliveries = Number(repo.db.prepare("SELECT count(*) AS n FROM outbox WHERE status='failed'").get()?.n);
     const deliveries = repo.db.prepare(`SELECT id,user_id,status,attempts,updated,due FROM outbox
-      ORDER BY CASE WHEN status IN ('failed','retry') THEN 0 ELSE 1 END, updated DESC LIMIT 100`).all() as unknown as Operations['deliveries'];
+      ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'retry' THEN 1 ELSE 2 END, updated DESC LIMIT 100`).all() as unknown as Operations['deliveries'];
+    const backups = snapshots(ctx.config.dbFile);
     const audit = repo.getKv('audit_result');
     return c.json({
       tasks, deliveries, jobs: poller.status(), audit: audit ? JSON.parse(audit) : undefined,
       infra: readInfra(),
-      backups: snapshots(ctx.config.dbFile).names, fallback: repo.getKv('fallback_provider') || '',
+      backups: backups.names, lastBackup: lastGoodBackup(ctx.config.dbFile, backups), failedDeliveries,
+      fallback: repo.getKv('fallback_provider') || '',
       providers: profiles.list().providers.filter(p => p.configured).map(({id,name,active}) => ({id,name,active})),
     } satisfies Operations);
   });

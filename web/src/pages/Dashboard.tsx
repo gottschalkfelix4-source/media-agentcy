@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowRight, ChevronRight, Clapperboard, Film, Inbox, Lif
 import { useState } from 'react';
 import { api, queryClient, type BotRequest, type DisruptionState, type Overview } from '../api';
 import { WA_STATE } from '../components/Layout';
+import { RequestStatus } from '../components/RequestStatus';
 import { ActivityList } from './Activity';
 import {
   Avatar,
@@ -232,11 +233,14 @@ function ActionQueue() {
   const q = useOperations();
   if (q.isError) return <ErrorBox error={q.error}/>;
   if (!q.data) return <Loading/>;
-  const { tasks, deliveries, jobs, audit } = q.data;
-  const failed = deliveries.filter(d=>['retry','failed'].includes(d.status)).length;
+  const { tasks, deliveries, jobs, audit, failedDeliveries, lastBackup } = q.data;
+  const latestFailed = deliveries.find(d => d.status === 'failed');
+  const retrying = deliveries.some(d => d.status === 'retry' && d.attempts > 0);
   const errors = jobs.filter(j=>j.history[0]?.ok === false).length;
-  const items = [
-    ...(failed ? [{label:failed+' Versandprobleme',link:'/operations?tab=Versand'}] : []),
+  const items: {label: string; link: string; delivery?: typeof latestFailed}[] = [
+    ...(failedDeliveries ? [{label:failedDeliveries === 1 ? '1 WhatsApp-Nachricht fehlgeschlagen' :
+      failedDeliveries+' WhatsApp-Nachrichten fehlgeschlagen',link:'/operations?tab=Versand',delivery:latestFailed}] : []),
+    ...(retrying ? [{label:'WhatsApp-Versand wird wiederholt',link:'/operations?tab=Versand'}] : []),
     ...(errors ? [{label:errors+' fehlgeschlagene Aufgaben',link:'/operations?tab=Zeitplan'}] : []),
     ...tasks.filter(t=>t.link.startsWith('/tickets')),
     ...tasks.filter(t=>!t.link.startsWith('/tickets')),
@@ -244,7 +248,7 @@ function ActionQueue() {
   ];
   return <Card title={'Offene Aufgaben ('+items.length+')'} actions={<More to="/operations"/>} padded={false}>
     {!items.length && <div className="flex items-center gap-2 p-5 text-fg-2"><CircleCheck className="size-4 text-ok"/>Alles erledigt</div>}
-    {items.slice(0,5).map(({link,label},i)=>{
+    {items.slice(0,5).map(({link,label,delivery},i)=>{
       const [Icon, kind, color] = link.startsWith('/tickets') ? [LifeBuoy,'Eskaliert','text-danger'] as const
         : link.startsWith('/users') ? [UserPlus,'Freigabe','text-info'] as const
         : link.startsWith('/requests') ? [Clock3,'Überfällig','text-warn'] as const
@@ -252,11 +256,22 @@ function ActionQueue() {
         : [AlertTriangle,'Prüfen','text-danger'] as const;
       return <Link key={i} to={link} className="flex min-h-13 items-center gap-3 border-b border-line px-5 py-3 last:border-0 hover:bg-surface-2">
         <Icon className={'size-4 shrink-0 '+color}/>
-        <span className="min-w-0 flex-1 line-clamp-2 font-medium" title={label}>{label.replace(/^(Freischaltung|Überfällig|Löschfreigabe) · /,'')}</span>
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 font-medium" title={label}>{label.replace(/^(Freischaltung|Überfällig|Löschfreigabe) · /,'')}</span>
+          {delivery && <span className="mt-1 block text-xs text-fg-3">
+            Nachricht #{delivery.id} · Nutzer #{delivery.user_id} · <RelTime value={new Date(delivery.updated).toISOString()}/>
+          </span>}
+        </span>
         <span className={'text-xs font-medium '+color}>{kind}</span>
         <ChevronRight className="size-4 shrink-0 text-fg-3"/>
       </Link>;
     })}
+    <Link to="/operations?tab=Sicherungen" className="flex items-center justify-between gap-2 px-5 py-3 text-xs text-fg-2 hover:bg-surface-2">
+      <span>Letzte Sicherung</span>
+      {lastBackup ? <time dateTime={lastBackup} className={Date.now() - Date.parse(lastBackup) > 36 * 3600000 ? 'text-warn' : ''}
+        >{new Date(lastBackup).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'})}</time>
+        : <span className="text-warn">Keine gültige Sicherung</span>}
+    </Link>
   </Card>;
 }
 
@@ -272,7 +287,7 @@ function Requests() {
             <p className="truncate font-medium">{r.title}</p>
             <p className="truncate text-xs text-fg-3">{r.user_name ?? 'Nutzer #'+r.user_id} · <RelTime value={r.created_at}/></p>
           </div>
-          <span className={'text-xs '+(r.notified_at ? 'text-ok':'text-fg-3')}>{r.notified_at?'Verfügbar':'Offen'}</span>
+          <RequestStatus request={r} />
         </Link>;
       })}
   </Card>;

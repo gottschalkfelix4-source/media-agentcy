@@ -1,7 +1,8 @@
 import type { AppContext } from '../agent/context.js';
 import type { BotRequest } from '../db/repo.js';
-import { ombiKey, ombiParentOrder, seerrKey, seerrRef, webOwner, type RequestRef } from '../db/requestOwnership.js';
+import { ombiKey, ombiParentOrder, sameMedia, seerrKey, seerrRef, webOwner, type RequestRef } from '../db/requestOwnership.js';
 import { normalizeTitle } from '../integrations/http.js';
+import type { Services } from '../integrations/index.js';
 import type { OmbiMovieRequest, OmbiTvRequest } from '../integrations/ombi.js';
 
 /**
@@ -14,6 +15,22 @@ import type { OmbiMovieRequest, OmbiTvRequest } from '../integrations/ombi.js';
 
 const AVAILABLE = 5;
 const DECLINED = 3;
+
+/** Only share responses within one poll and with the same configured services. */
+export function requestBatch(services: Services) {
+  const client = services.ombi;
+  let movies: Promise<OmbiMovieRequest[]> | undefined;
+  let tv: Promise<OmbiTvRequest[]> | undefined;
+  return {
+    services,
+    retrySeerr: new Set<number>(),
+    ombi: client && {
+      movieRequests: () => movies ??= client.movieRequests(),
+      tvRequests: () => tv ??= client.tvRequests(),
+    },
+  };
+}
+export type RequestBatch = ReturnType<typeof requestBatch>;
 
 export interface SyncResult {
   imported: number;
@@ -38,14 +55,25 @@ const FRESH_MS = 2 * 3_600_000;
  * everything that is already available counts as done, later only what became available more than 2 h ago
  * (a request that was made and finished between two polls still gets its notification).
  */
-export async function syncRequests(ctx: AppContext, opts: { full?: boolean } = {}): Promise<SyncResult> {
+export async function syncRequests(ctx: AppContext, opts: { full?: boolean; batch?: RequestBatch } = {}): Promise<SyncResult> {
   const { repo, services, logger } = ctx;
+  const batch = opts.batch?.services === services ? opts.batch : requestBatch(services);
   const result: SyncResult = { imported: 0, unmatched: 0, removed: 0, errors: [] };
   const firstSync = !repo.getKv('requests_synced');
   const fresh = (iso?: string) => !firstSync && !!iso && Date.now() - Date.parse(iso) < FRESH_MS;
-  const add = async (ref: RequestRef, account: string | undefined, title: string | (() => Promise<string>), available: boolean, at?: string) => {
+  const add = async (ref: RequestRef, account: string | undefined, title: string | (() => Promise<string>), available: boolean, declined: boolean, at?: string) => {
+    if (services !== ctx.services) return;
     const key = ref.external_id!;
     const existing = repo.requestsByExternalId(ref.source, key);
+    if (existing.some(r => r.archived_at)) return;
+    for (const r of existing) {
+      const mismatch = !sameMedia(r, ref) || (r.via === 'web' && r.owner_key && r.owner_key !== account);
+      // A stale list must not release a hold from the detail endpoint, even briefly.
+      if (r.source === 'seerr' && r.source_issue && !r.notified_at && !mismatch && !declined)
+        batch.retrySeerr.add(r.id);
+      else repo.setRequestIssue(r, mismatch ? 'mismatch' : declined ? 'declined' : null);
+    }
+    if (declined) return;
     if (existing.some(b => b.owner_key === 'bot')) return;
     const user = webOwner(repo, ref, account);
     if (!user || !account) {
@@ -54,12 +82,12 @@ export async function syncRequests(ctx: AppContext, opts: { full?: boolean } = {
     }
     const previous = existing.find(b => b.via === 'web' && b.user_id === user.id);
     if (previous) {
-      if (!previous.owner_key) repo.bindWebRequest(previous.id, account);
+      if (!previous.owner_key) repo.bindWebRequest(previous, account);
       return;
     }
     const label = typeof title === 'string' ? title : await title();
     // Both account links and bot orders may have changed during the title lookup.
-    if (webOwner(repo, ref, account)?.id !== user.id || repo.requestsByExternalId(ref.source, key).some(b => b.via === 'web')) return;
+    if (services !== ctx.services || webOwner(repo, ref, account)?.id !== user.id || repo.requestsByExternalId(ref.source, key).some(b => b.via === 'web')) return;
     repo.addBotRequest({
       ...ref,
       user_id: user.id,
@@ -77,33 +105,29 @@ export async function syncRequests(ctx: AppContext, opts: { full?: boolean } = {
     const seerr = services.seerr;
     try {
       for (const req of await seerr.allRequests(opts.full ? 20 : 1)) {
-        if (req.status === DECLINED) continue;
         await add(seerrRef(req), seerrKey(req.requestedBy?.id),
           () => seerr.title(req.media.mediaType, req.media.tmdbId).catch(() => `TMDB ${req.media.tmdbId}`),
-          req.media.status === AVAILABLE && !fresh(req.media.mediaAddedAt ?? req.media.updatedAt), req.createdAt);
+          req.media.status === AVAILABLE && !fresh(req.media.mediaAddedAt ?? req.media.updatedAt), req.status === DECLINED, req.createdAt);
       }
     } catch (err) {
       result.errors.push(`Jellyseerr: ${(err as Error).message}`);
     }
   }
 
-  if (services.ombi) {
-    const ombi = services.ombi;
+  if (batch.ombi && services === ctx.services) {
+    const ombi = batch.ombi;
     try {
-      const movies = await ombi.movieRequests();
-      const tv = await ombi.tvRequests();
-      result.removed += removeDeletedOmbi(ctx, movies, tv);
+      const [movies, tv] = await Promise.all([ombi.movieRequests(), ombi.tvRequests()]);
+      if (services === ctx.services) result.removed += removeDeletedOmbi(ctx, movies, tv);
       for (const m of movies) {
-        if (m.denied) continue;
         await add({ source: 'ombi', external_id: `movie:${m.id}`, tmdb_id: m.theMovieDbId || null, media_type: 'movie' },
-          ombiKey(m.requestedUser?.userName), m.title, m.available, m.requestedDate);
+          ombiKey(m.requestedUser?.userName), m.title, m.available, !!m.denied, m.requestedDate);
       }
       for (const t of tv) {
         if (ombiParentOrder(repo, t.id, t.externalProviderId)) continue;
         for (const c of t.childRequests ?? []) {
-          if (c.denied) continue;
           await add({ source: 'ombi', external_id: `tv:${c.id}`, tmdb_id: t.externalProviderId ?? null, media_type: 'tv' },
-            ombiKey(c.requestedUser?.userName), t.title, c.available);
+            ombiKey(c.requestedUser?.userName), t.title, c.available, !!c.denied);
         }
       }
     } catch (err) {
@@ -111,6 +135,14 @@ export async function syncRequests(ctx: AppContext, opts: { full?: boolean } = {
     }
   }
 
+  if (services !== ctx.services) {
+    result.errors.push('Die Dienste wurden geändert. Bitte den Abgleich wiederholen.');
+    return result;
+  }
+  if (opts.full && !result.errors.length) {
+    if (services.seerr) repo.archiveStaleRequests('seerr', batch.retrySeerr);
+    if (services.ombi) repo.archiveStaleRequests('ombi', batch.retrySeerr);
+  }
   repo.setKv('requests_synced', new Date().toISOString());
   if (result.imported || result.removed) logger.info({ ...result }, 'Anfragen von der Webseite abgeglichen');
   return result;
@@ -141,7 +173,7 @@ function removeDeletedOmbi(ctx: AppContext, movies: OmbiMovieRequest[], tv: Ombi
   let removed = 0;
   for (const b of repo.pendingBotRequests()) {
     if (b.source !== 'ombi' || Date.now() - Date.parse(`${b.created_at.replace(' ', 'T')}Z`) < GRACE_MS || exists(b)) continue;
-    repo.deleteBotRequest(b);
+    repo.archiveRequest(b);
     removed++;
   }
   return removed;

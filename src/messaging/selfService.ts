@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { AppContext } from '../agent/context.js';
 import { onboardOnApproval } from '../agent/onboarding.js';
 import type { User } from '../db/repo.js';
+import { requestView } from '../db/requestOwnership.js';
 
 const inviteKey = (code: string) => 'invite:' + createHash('sha256').update(code).digest('hex');
 const deviceHelp = 'Sende /geräte jellyfin oder /geräte silo. Danach kannst du ein Gerät oder alle abmelden.';
@@ -14,6 +15,23 @@ export function accounts(ctx: AppContext, u: User) {
     u.silo_username && ['Silo', u.silo_username, config.SILO_PUBLIC_URL],
     u.plex_username && ['Plex', u.plex_username, 'https://app.plex.tv'],
   ].filter(Boolean).map(row => (row as string[]).filter(Boolean).join(' · '));
+}
+
+function myRequestSummary({ repo, services }: AppContext, userId: number) {
+  const view = requestView(repo, services);
+  const pending = repo.pendingBotRequests(userId).flatMap(r => {
+    const { hold_reason, partial } = view(r);
+    return hold_reason ? [] : ['• ' + r.title + (partial ? ' · teilweise verfügbar' : '')];
+  });
+  const available = repo.recentAvailableRequests(userId).filter(r => !view(r).hold_reason).slice(0, 3);
+  const sections: string[] = [];
+  if (pending.length) {
+    const lines = pending.slice(0, 5);
+    if (pending.length > 5) lines.push('… und ' + (pending.length - 5) + ' weitere');
+    sections.push(`*Offen (${pending.length})*\n` + lines.join('\n'));
+  }
+  if (available.length) sections.push('*Zuletzt verfügbar*\n' + available.map(r => '• ' + r.title).join('\n'));
+  return sections.join('\n\n') || 'Beim letzten Abgleich gab es keine eindeutig zugeordneten Anfragen für dich.';
 }
 
 export function quietUntil(value: string | undefined, now = new Date()) {
@@ -57,6 +75,7 @@ export class SelfService {
     const { repo, messenger } = ctx;
     const send = (s: string) => messenger.sendText(u, s);
     const cmd = text.toLowerCase().trim();
+    if (cmd === '/anfragen') return send(myRequestSummary(ctx, u.id));
     if (cmd === '/zugang') return send(accounts(ctx, u).join('\n') || 'Kein Konto verknüpft. Bitte frag den Admin.');
     if (cmd.startsWith('/sehzeit')) {
       const key = 'sample_playback:' + u.id;

@@ -18,11 +18,11 @@ function keysFor(e: ServerEvent): unknown[][] {
     case 'message':
       return [['messages', e.userId], ['users'], ['user', e.userId], ['overview'], ['console']];
     case 'user':
-      return [['users'], ['user', e.userId], ['overview']];
+      return [['users'], ['user'], ['overview'], ['requests'], ['operations']];
     case 'ticket':
       return [['tickets'], ['ticket', e.ticketId], ['overview'], ...(e.userId ? [['user', e.userId]] : [['user']])];
     case 'request':
-      return [['requests'], ['user', e.userId], ['overview']];
+      return [['requests'], ['user', e.userId], ['overview'], ['operations']];
     case 'activity':
       return [['activity'], ['overview'], ['operations']];
     case 'runtime':
@@ -30,7 +30,7 @@ function keysFor(e: ServerEvent): unknown[][] {
     case 'whatsapp':
       return [['whatsapp'], ['overview']];
     case 'settings':
-      return [['settings'], ['overview'], ['services'], ['operations']];
+      return [['settings'], ['overview'], ['services'], ['operations'], ['requests'], ['user']];
     case 'log':
       return [['logs']];
   }

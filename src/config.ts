@@ -101,7 +101,6 @@ const schema = z.object({
   MEDIA_CHECK_ROOT: optStr,
   CLEANUP_GRACE: bool(false),
   CLEANUP_PROTECTED: z.string().default(''),
-  CLEANUP_REQUIRE_BIN: bool(false),
   CLEANUP_OFFERS: bool(true),
   CLEANUP_AFTER_DAYS: int(7),
   OUTAGE_DETECTION: bool(true),

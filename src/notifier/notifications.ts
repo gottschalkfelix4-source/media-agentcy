@@ -1,5 +1,5 @@
 import type { AppContext, Notifier, UserNotice } from '../agent/context.js';
-import { ownsRequest } from '../db/requestOwnership.js';
+import { ownsRequest, validCleanup } from '../db/requestOwnership.js';
 import type { User } from '../db/repo.js';
 import { normalizeTitle } from '../integrations/http.js';
 import { quietUntil } from '../messaging/selfService.js';
@@ -136,6 +136,14 @@ export class NotificationCenter implements Notifier {
 
   private permitted(n: Pick<BufferedNotice, 'userId' | 'key' | 'requestId' | 'requestRecipient' | 'follow'>, user?: User) {
     if (n.userId !== undefined && n.userId !== user?.id) return false;
+    if (n.key?.startsWith('cleanup:') || n.key?.startsWith('cleanup-deleted:')) {
+      if (!user || !n.requestId || n.requestRecipient !== destination(user)) return false;
+      const parts = /^(cleanup|cleanup-deleted):([1-9]\d*)$/.exec(n.key);
+      if (!parts) return false;
+      const offer = this.ctx.repo.getCleanupOffer(Number(parts[2]));
+      return !!offer && offer.request_id === n.requestId && offer.user_id === user.id &&
+        validCleanup(this.ctx.repo, offer, parts[1] === 'cleanup' ? 'asked' : 'deleted');
+    }
     if (n.requestId === undefined) {
       if (n.key?.startsWith('partial:')) return false;
       if (n.follow && user) {

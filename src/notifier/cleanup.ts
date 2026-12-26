@@ -1,6 +1,6 @@
 import type { AppContext } from '../agent/context.js';
-import type { BotRequest, User } from '../db/repo.js';
-import { ownsRequest } from '../db/requestOwnership.js';
+import type { BotRequest, CleanupOffer, User } from '../db/repo.js';
+import { ownsRequest, validCleanup } from '../db/requestOwnership.js';
 import type { WatchState } from '../integrations/jellyfin.js';
 
 /**
@@ -126,7 +126,7 @@ export function cleanupQuestion(title: string, type: 'movie' | 'tv') {
   return `Du hast ${type === 'movie' ? 'den Film' : 'die Serie'} *${title}* angefragt und komplett geschaut. Soll ${type === 'movie' ? 'er' : 'sie'} vom Server gelöscht werden, damit Platz frei wird? Antworte einfach mit Ja oder Nein. Es wird nichts ohne dein Ja gelöscht.`;
 }
 
-type Notify = (userId: number, event: string, template: string) => void;
+type Notify = (userId: number, event: string, template: string, requestId: number, offerId: number) => void;
 
 /** Poller step: asks users whether a finished title may be deleted. Returns the offers made. */
 export async function checkCleanupOffers(ctx: AppContext, notify: Notify, now = new Date()) {
@@ -166,8 +166,12 @@ export async function checkCleanupOffers(ctx: AppContext, notify: Notify, now = 
       logger.warn({ err, request: r.id }, 'Prüfung auf Löschangebot fehlgeschlagen');
       continue;
     }
-    if (!ownsRequest(repo, r)) continue;
-    const offer = repo.createCleanupOffer({ user_id: user.id, tmdb_id: r.tmdb_id, media_type: r.media_type, title: r.title });
+    const current = repo.getBotRequest(r.id);
+    const owner = repo.getUser(user.id);
+    if (!current?.notified_at || !ownsRequest(repo, current) || !owner || owner.wa_id !== user.wa_id ||
+        owner.jellyfin_user_id !== user.jellyfin_user_id || owner.plex_username !== user.plex_username ||
+        owner.silo_username !== user.silo_username || !config.CLEANUP_OFFERS || protectedTitle(ctx, r.media_type, r.tmdb_id)) continue;
+    const offer = repo.createCleanupOffer(r, owner.wa_id);
     repo.logAction(user.id, null, 'cleanup_asked', { offerId: offer.id, title: r.title });
     asked.add(user.id);
     offers.push(offer.id);
@@ -176,6 +180,7 @@ export async function checkCleanupOffers(ctx: AppContext, notify: Notify, now = 
       user.id,
       `[Aufräumen] Der Nutzer hat den ${what} "${r.title}" selbst angefragt und laut System komplett gesehen. Frag ihn freundlich in deinem Stil, ob er vom Server gelöscht werden darf, damit Platz frei wird. Mach klar, dass ohne sein Ja nichts gelöscht wird. Nenne nichts über andere Nutzer. Seine Antwort hältst du mit answer_cleanup (Angebot ${offer.id}) fest.`,
       `🧹 ${cleanupQuestion(r.title, r.media_type)}`,
+      r.id, offer.id,
     );
   }
   return offers;
@@ -185,8 +190,8 @@ export async function checkCleanupOffers(ctx: AppContext, notify: Notify, now = 
  * Safety net right before deleting: the situation can have changed since the user said yes
  * (a second user started it). Returns true when the title is still free to delete.
  */
-export async function stillDeletable(ctx: AppContext, offer: { user_id: number; tmdb_id: number; media_type: 'movie' | 'tv'; title: string }) {
+export async function stillDeletable(ctx: AppContext, offer: CleanupOffer) {
   const user = ctx.repo.getUser(offer.user_id);
-  if (!user || user.status !== 'active' || protectedTitle(ctx, offer.media_type, offer.tmdb_id)) return false;
+  if (!user || !validCleanup(ctx.repo, offer, 'agreed') || protectedTitle(ctx, offer.media_type, offer.tmdb_id)) return false;
   return offerable(ctx, user, offer, new Date());
 }

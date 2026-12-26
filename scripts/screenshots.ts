@@ -141,7 +141,11 @@ async function main() {
       }
       await sleep(preview ? 100 : 700);
       if (preview) {
-        const { result } = await cdp.send('Runtime.evaluate', {expression:'document.body.scrollWidth <= innerWidth && document.body.innerText.includes("Nachrichtenverlauf")'});
+        const { result } = await cdp.send('Runtime.evaluate', {expression:`document.body.scrollWidth <= innerWidth &&
+          document.body.innerText.includes("Nachrichtenverlauf") &&
+          document.querySelector('a[href="/operations?tab=Versand"]')?.innerText.includes('1 WhatsApp-Nachricht fehlgeschlagen') &&
+          document.querySelector('a[href="/operations?tab=Versand"]')?.innerText.includes('Nutzer #') &&
+          !!document.querySelector('a[href="/operations?tab=Sicherungen"] time[datetime]')`});
         if (!result.value) throw Error('Layout prüfen: ' + s.name);
       }
       const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
@@ -165,13 +169,27 @@ async function main() {
       await cdp.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter'});
       await check("location.search.includes('Severance') && document.querySelector('tbody')?.rows.length===1");
       await go(BASE+'/requests?filter=waiting');
-      await check("document.querySelector('tbody')?.rows.length===2");
+      await check("document.querySelector('tbody')?.rows.length===2 && document.querySelector('tbody').innerText.includes('Teilweise verfügbar')");
+      await go(BASE+'/requests?filter=unverified');
+      await check("document.querySelector('tbody')?.rows.length===1 && document.querySelector('tbody').innerText.includes('Ombi inaktiv')");
+      await cdp.send('Runtime.evaluate', {expression:"document.querySelector('input[aria-label=\"Anfragen durchsuchen\"]').focus()"});
+      await cdp.send('Input.insertText', {text:'Severance'});
+      await check("location.search.includes('Severance') && document.body.innerText.includes('Filter zurücksetzen')");
+      await cdp.send('Runtime.evaluate', {expression:"[...document.querySelectorAll('button')].find(b=>b.innerText==='Filter zurücksetzen').click()"});
+      await check("!location.search && document.querySelector('tbody')?.rows.length===4");
+      const requests = await cdp.send('Page.captureScreenshot', {format:'png'});
+      writeFileSync(path.join(OUT,'requests.png'),Buffer.from(requests.data,'base64'));
       await go(BASE+'/operations?tab=Versand');
       await check("document.querySelector('main [aria-current]')?.innerText==='Versand'");
       await cdp.send('Emulation.setDeviceMetricsOverride', {width:360,height:800,deviceScaleFactor:1,mobile:true});
       for (const route of ['/requests','/tickets','/operations','/users','/settings','/']) {
         await go(BASE+route);
         await check("document.querySelector('main h1') && document.body.scrollWidth <= innerWidth");
+        if (route === '/requests') {
+          await check("document.body.innerText.includes('Ombi inaktiv') && document.body.innerText.includes('Teilweise verfügbar') && document.body.scrollWidth <= innerWidth");
+          const mobile = await cdp.send('Page.captureScreenshot', {format:'png'});
+          writeFileSync(path.join(OUT,'requests-mobile.png'),Buffer.from(mobile.data,'base64'));
+        }
       }
       await go(BASE+'/settings?group=unraid');
       await check("document.body.innerText.includes('Unraid-API-Schlüssel') && document.body.innerText.includes('SSH-Host') && document.querySelectorAll('input[type=password]').length>=2 && document.body.scrollWidth <= innerWidth");

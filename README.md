@@ -55,6 +55,7 @@ Im privaten WhatsApp-Chat zeigt `/hilfe` die wichtigsten Befehle. Die folgenden 
 
 | Nachricht | Ergebnis |
 |---|---|
+| `/anfragen` | Im privaten WhatsApp-Chat bis zu fünf eigene offene Wünsche und drei zuletzt als verfügbar erfasste Titel. Der Bot verwendet den letzten Abgleich und lässt gesperrte oder unklare Zuordnungen aus. |
 | `/zugang` | Eigene verknüpfte Benutzernamen und öffentliche Serveradressen |
 | `/passwort` | Dienst wählen und den Reset bestätigen |
 | `/geräte jellyfin` oder `/geräte silo` | Geräte bzw. Anmeldungen anzeigen. Mit `/abmelden 1` oder `/abmelden alle` auswählen und die Bestätigungszeile innerhalb von fünf Minuten senden. Jellyfin beendet alle Sitzungen der jeweiligen Geräte-ID, was auch gemeinsam genutzte Geräte betrifft. Silo verwaltet Anmeldungen des gesamten Kontos, einschließlich der Haushaltsprofile. |
@@ -65,6 +66,8 @@ Im privaten WhatsApp-Chat zeigt `/hilfe` die wichtigsten Befehle. Die folgenden 
 | `/einladen` | Nur für Admins. Erzeugt eine einmalige Einladung für 60 Minuten. Der Empfänger sendet die Zeile mit `/beitreten` an den Bot. Der Code schaltet den Bot-Zugang frei, auch bei unbekannten Nummern. Nur an die gewünschte Person weitergeben. Gesperrte Nutzer bleiben gesperrt. `ONBOARD_JELLYFIN` und `ONBOARD_SILO` steuern die Kontoerstellung. |
 
 ### Fragen im Chat
+
+Bei aktivierter Titelbestätigung zeigt der Bot pro Treffer einmal das Cover oder die Textvorschau. Auf die anschließende Frage reicht ein „Ja“, „Ja genau“ oder 👍 als Nachricht. Bei mehreren Treffern wählst du die angezeigte Nummer. Der Bot übernimmt die angezeigten Staffeln. Ein „Nein“ verwirft die Auswahl. Eine Antwort gilt nur für die letzte Bestätigungsfrage und höchstens zwei Stunden.
 
 - „Wie richte ich meinen Fire TV ein?“ Der Bot führt durch die Einrichtung. Bei Fehlern hilft ein Screenshot ohne private Daten. Dafür muss das gewählte Modell Bilder verarbeiten können und `LLM_VISION` aktiviert sein.
 - „Mein Film ruckelt“ prüft laufende Sitzungen und die verfügbaren technischen Daten. Bei ähnlichen Problemen kann der Bot eigene bestätigte Ticketlösungen und anonymisierte Häufigkeiten erfolgreicher Reparaturen abrufen.
@@ -178,7 +181,9 @@ Bei einer Bestellung im Chat bleibt die Anfrage an diesen Chat gebunden, auch we
 
 Für Webanfragen wählst du unter **Nutzer** das Jellyseerr-Konto aus oder trägst den Ombi-Anmeldenamen ein. Gleiche Namen bei Jellyfin, Plex und Silo reichen dafür nicht aus. Prüfe beim Nutzerimport die vorgeschlagenen Konten vor dem Speichern. Der automatische Kontenabgleich ergänzt keine Jellyseerr-ID anhand ähnlicher Namen.
 
-Unter **Anfragen → Ungeklärt** siehst du gespeicherte Anfragen ohne sichere Zuordnung. Prüfe die Verknüpfung und wähle **Jetzt abgleichen**. Bereits zugeordnete Webanfragen wechseln beim Umhängen eines Kontos nicht zu einer anderen Nummer. Beim ersten Start nach dem Update werden alte Webeinträge erneut abgeglichen. Bot-Einträge ohne protokollierte Bestellung bleiben gesperrt. Noch ausstehende alte Verfügbarkeitsmeldungen ohne prüfbaren Bezug werden verworfen. Andere Hinweise in derselben Sammelnachricht bleiben erhalten.
+Unter **Anfragen → Kein Versand** steht der Grund direkt in der Liste. Bei **Verknüpfung prüfen** kontrollierst du das Konto unter **Nutzer** und wählst danach **Webanfragen abgleichen**. Bei **Bereits über den Bot erfasst** übernimmt die ursprüngliche Bot-Anfrage die Benachrichtigung. Abgelehnte Anfragen und offene Wünsche bei deaktivierten Diensten zählen nicht als überfällig. Serien mit ersten verfügbaren Folgen bleiben unter **Offen**.
+
+Bereits zugeordnete Webanfragen wechseln beim Umhängen eines Kontos nicht zu einer anderen Nummer. Beim ersten Start nach dem Update werden alte Webeinträge erneut abgeglichen. Bot-Einträge ohne protokollierte Bestellung bleiben gesperrt. Noch ausstehende alte Verfügbarkeitsmeldungen ohne prüfbaren Bezug werden verworfen. Andere Hinweise in derselben Sammelnachricht bleiben erhalten.
 
 ### Updates
 
@@ -253,13 +258,17 @@ Mit **Strg + K** oder **⌘ + K** öffnest du die Schnellsuche für Seiten, Nutz
 
 Die Übersicht zeigt den Nachrichtenverlauf für 7, 14 oder 30 Tage. Der Knopf **Anfragen prüfen** gleicht nur Medienanfragen ab. Fehler der letzten Sprachnachricht bleiben bis zur nächsten erfolgreichen Umwandlung oder bis zu 24 Stunden sichtbar.
 
+Unter **Offene Aufgaben** siehst du fehlgeschlagene WhatsApp-Nachrichten getrennt von laufenden Wiederholungen und den Zeitpunkt der letzten geprüften Datenbanksicherung. Ein Klick öffnet den Versand oder die Sicherungen. Nach 36 Stunden ohne gültige Sicherung hebt die Übersicht den Zeitpunkt hervor.
+
+Vor dem Löschen und Ersetzen muss in Radarr bzw. Sonarr ein Papierkorb eingerichtet sein. Beim Update verfallen alte Löschfreigaben ohne eindeutige Anfrage-ID. Gelöschte Titel verschwinden aus den verfügbaren Anfragen. Seit mindestens 30 Tagen abgelehnte oder ausdrücklich als fehlend gemeldete Anfragen werden beim vollständigen Abgleich archiviert. [Details zu Aufräumen und Wiederherstellung](docs/betrieb.md)
+
 - **Übersicht**: WhatsApp-Status, aktive Bots, wartende Nutzer, eskalierte Tickets, Nachrichten- und Token-Verbrauch, Zustand der Dienste, was gerade läuft. Dazu die Karte *Störungen & Wartung*: erkannte Ausfälle sehen, Wartungshinweis mit Dauer setzen, aufheben und Entwarnung schicken
 - **Nutzer**: alle Nummern mit Status (wartet / aktiv / gesperrt) und Live-Status des jeweiligen Bots (antwortet, sammelt Nachrichten, pausiert, Fehler). Freischalten, sperren, löschen, anlegen
 - **Nutzer importieren**: Konten aus Jellyfin, Plex, Silo und Jellyseerr übernehmen, pro Person zusammengeführt, WhatsApp-Nummer eintragen. Bestehende Nutzer werden erkannt und nur verknüpft
 - **Nutzer-Detail**: Chatverlauf wie in WhatsApp, Gedächtnis (Zusammenfassung und Fakten bearbeiten), verknüpfte Konten, Tickets, Anfragen, Token-Verbrauch, laufende Wiedergabe
 - **Übernehmen**: Den Bot eines Nutzers pausieren und selbst schreiben (geht wörtlich vom Bot-Konto raus), oder den Bot deine Nachricht formulieren lassen. Eingehende Nachrichten werden weiter gespeichert, aber nicht beantwortet
 - **Tickets**: Status, Dringlichkeit, Lösung setzen und den Nutzer optional per WhatsApp informieren
-- **Anfragen**: alles, was über den Bot oder auf der Jellyseerr-/Ombi-Webseite angefragt wurde, mit Nutzer und Status. Webseiten-Anfragen werden bei jeder Prüfung (alle 5 min) automatisch übernommen, *Jetzt abgleichen* holt sie sofort
+- **Anfragen** zeigt Wünsche aus dem Chat und von der Jellyseerr- oder Ombi-Webseite. Suche nach Titel, Nutzer, Dienst oder Grund für einen gesperrten Versand. *Webanfragen abgleichen* holt neue Einträge sofort. Die nächste Verfügbarkeitsprüfung läuft standardmäßig innerhalb von fünf Minuten.
 - **Missbrauchsschutz**: Beim Nutzer unter *Nutzung* siehst du die Zähler der letzten 24 h. Ist der Bot für jemanden pausiert, steht das im Chat, und *Limits aufheben* gibt ihn wieder frei
 - **Admin-Agent**: derselbe Admin-Chat wie per WhatsApp, plus Rundnachricht an alle. Über die Sprechblase in der Kopfzeile ist der Chat auf jeder Seite erreichbar.
 - **WhatsApp**: QR-Code scannen, neu verbinden, abmelden

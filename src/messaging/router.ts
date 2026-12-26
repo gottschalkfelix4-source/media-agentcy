@@ -123,7 +123,8 @@ export class Router {
       void notifyAdmins(this.ctx, `🆕 Neuer Nutzer (automatisch freigeschaltet): ${userLabel(user)}`);
     }
 
-    if (/^\/(einladen|zugang|geräte|abmelden|ruhe|filmabend|gelöst|offen|sehzeit)(?:\s|$)/i.test(msg.text.trim())) {
+    if (msg.text.trimStart().startsWith('/')) repo.deleteKv('media_confirm:' + user.id);
+    if (/^\/(einladen|zugang|anfragen|geräte|abmelden|ruhe|filmabend|gelöst|offen|sehzeit)(?:\s|$)/i.test(msg.text.trim())) {
       if (!msg.jid || msg.audio || msg.images?.length) return this.send(user, 'Bitte als Text im privaten WhatsApp-Chat senden.');
       return this.selfService.handle(this.ctx, user, msg.text);
     }
@@ -276,6 +277,7 @@ export class Router {
         await this.send(
           user,
           [`Ich bin ${this.ctx.config.BOT_NAME} 🤖 Frag mich nach Filmen, neuen Folgen, deiner Merkliste und deinem Monatsrückblick. Bei Problemen kannst du mir einen Screenshot ohne Zugangsdaten senden.`,
+            '/anfragen · eigene offene und verfügbare Titel',
             '/zugang · Benutzername und Server',
             '/passwort · Passwort zurücksetzen',
             '/geräte jellyfin oder /geräte silo · Geräte verwalten',
@@ -329,7 +331,11 @@ export class Router {
         return this.send(user, notice);
       }
       const reply = await this.agent.handleMessage(user, capLength(this.ctx, user, text), images.length ? images : undefined);
-      await this.send(user, reply);
+      try { await this.send(user, reply); }
+      catch (err) {
+        this.ctx.repo.deleteKv('media_confirm:' + user.id);
+        throw err;
+      }
     });
   }
 

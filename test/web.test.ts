@@ -170,9 +170,24 @@ test('operations are session-only, validate actions and exclude secrets', async 
   assert.ok(!JSON.stringify(state.json).includes('sk-secret'));
   assert.equal((await req('POST','/operations/run/unknown',{})).status,404);
   assert.equal((await req('POST','/operations/run/backup',{})).status,200);
+  assert.ok(Date.parse((await req('GET','/operations')).json.lastBackup));
   assert.equal((await req('POST','/operations/settings',{ LLM_API_KEY:'invalid' })).status,400);
   assert.equal((await req('POST','/operations/fallback',{ id:'invalid' })).status,400);
   assert.equal((await req('POST','/operations/simulate',{})).status,400);
+});
+
+test('dashboard counts failed deliveries beyond the last 100 and keeps deferred sends separate', async t => {
+  const u = app.repo.createUser('4915100000073',{ status:'active' });
+  t.after(() => app.repo.deleteUser(u.id));
+  const before = (await req('GET','/operations')).json.failedDeliveries;
+  const add = app.repo.db.prepare("INSERT INTO outbox(user_id,mode,payload,status,updated) VALUES(?,'template',?,?,?)");
+  for (let i=0;i<101;i++) add.run(u.id,'[{"template":"Privat"}]','failed',i);
+  add.run(u.id,'[]','retry',Date.now());
+  const result = (await req('GET','/operations')).json;
+  assert.equal(result.failedDeliveries,before + 101);
+  assert.equal(result.deliveries.length,100);
+  assert.ok(result.deliveries.every((d: {status:string}) => d.status === 'failed'));
+  assert.ok(!JSON.stringify(result).includes('Privat'));
 });
 
 test('WhatsApp QR page needs the web login (or the token), never open', async () => {
@@ -390,6 +405,31 @@ test('duplicate request account links are rejected and unverifiable historical a
   const history = (await req('GET', '/requests?userId=' + first.id)).json;
   assert.equal(history[0].owner_verified, false);
   assert.equal('owner_key' in history[0], false);
+  assert.equal('source_issue' in history[0], false);
+  assert.equal(history[0].hold_reason, 'Jellyseerr inaktiv');
+});
+
+test('overview, operations and user history agree on held and partially available requests', async t => {
+  const { ctx, repo } = app;
+  const previous = ctx.services;
+  ctx.services = { seerr: {} as never };
+  const user = repo.createUser('4915100000072', { status: 'active' });
+  t.after(() => { ctx.services = previous; repo.deleteUser(user.id); });
+  const pending = async () => (await req('GET', '/overview')).json.requests.pending;
+  const before = await pending();
+  repo.addBotRequest({ user_id: user.id, source: 'seerr', external_id: '801', tmdb_id: 33, media_type: 'tv', title: 'Testserie', created_at: '2021-01-02 12:00:00' });
+  const row = repo.pendingBotRequests(user.id)[0];
+  repo.markNotified('partial', String(row.id), user.id);
+  assert.equal(await pending(), before + 1);
+  const detail = async () => (await req('GET', '/users/' + user.id)).json.requests[0];
+  assert.equal((await detail()).partial, true);
+  repo.setRequestIssue(row, 'declined');
+  assert.equal(await pending(), before);
+  const held = await detail();
+  assert.equal(held.hold_reason, 'Abgelehnt');
+  assert.equal(held.partial, false);
+  assert.deepEqual((await req('GET', '/requests?userId=' + user.id)).json, [held]);
+  assert.equal((await req('GET', '/operations')).json.tasks.some((task: { label: string }) => task.label.includes('Testserie')), false);
 });
 
 test('admin numbers cannot be deleted, other users can', async () => {

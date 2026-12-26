@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { RequestStatus } from '../components/RequestStatus';
 import {
   ArrowLeft,
   Ban,
@@ -547,11 +548,11 @@ function RequestsTab({ d }: { d: UserDetail }) {
     <Card padded={false}>
       <ul className="divide-y divide-line">
         {d.requests.map((r) => (
-          <li key={r.id} className="flex items-center gap-3 px-4 py-3">
+          <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3">
             <Badge tone={r.media_type === 'movie' ? 'info' : 'violet'}>{r.media_type === 'movie' ? 'Film' : 'Serie'}</Badge>
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{r.title}</span>
-            {!r.owner_verified ? <Badge tone="warn">Ungeklärt · kein Versand</Badge> : r.notified_at ? <Badge tone="ok">Verfügbar</Badge> : <Badge tone="warn">Wartet</Badge>}
-            <RelTime value={r.created_at} className="w-24 text-right text-xs text-fg-3" />
+            <span className="min-w-0 flex-1 basis-2/3 truncate text-[13px] font-medium sm:basis-32">{r.title}</span>
+            <RequestStatus request={r} />
+            <RelTime value={r.created_at} className="ml-auto text-right text-xs text-fg-3" />
           </li>
         ))}
       </ul>

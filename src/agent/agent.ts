@@ -3,8 +3,9 @@ import type { ChatMessage, CompletionRequest, ImageInput } from '../llm/index.js
 import { adminTools } from './adminTools.js';
 import type { AppContext } from './context.js';
 import { adminSystemPrompt, SUMMARY_PROMPT, userSystemPrompt } from './prompts.js';
-import { executeTool, toSpec, type Tool, type ToolContext } from './tool.js';
-import { userTools } from './userTools.js';
+import { executeTool, toSpec, ToolError, type Tool, type ToolContext } from './tool.js';
+import { requestMedia, userTools } from './userTools.js';
+import { pickChoice, question, rememberChoices, takeChoices } from './mediaConfirmation.js';
 
 export const EVENT_PREFIX = '[SYSTEM-EREIGNIS]';
 
@@ -26,10 +27,11 @@ export class Agent {
 
   /** Handles a message from the user and returns the reply text. */
   async handleMessage(user: User, text: string, images?: ImageInput[], kind: UsageKind = 'message'): Promise<string> {
-    const { reply, sent } = await this.run(user, { role: 'user', content: text, images }, kind);
+    const { reply, sent, toolCtx } = await this.run(user, { role: 'user', content: text, images }, kind);
     this.ctx.repo.addMessage(user.id, 'user', images?.length ? `${text}\n[${images.length} Bild(er) gesendet]` : text);
     for (const s of sent) this.ctx.repo.addMessage(user.id, 'assistant', s);
-    this.ctx.repo.addMessage(user.id, 'assistant', reply);
+    const messageId = this.ctx.repo.addMessage(user.id, 'assistant', reply);
+    rememberChoices(toolCtx, messageId);
     void this.maybeSummarize(user.id);
     return reply;
   }
@@ -67,18 +69,45 @@ export class Agent {
     return res;
   }
 
-  private async run(user: User, incoming: Extract<ChatMessage, { role: 'user' }>, kind: UsageKind): Promise<{ reply: string; sent: string[] }> {
-    const turn = { startedAt: Date.now(), sent: [] as string[], quiet: kind === 'console', tools: [] as string[] };
-    const reply = await this.loop(user, incoming, kind, turn);
-    return { reply, sent: turn.sent };
+  private async run(user: User, incoming: Extract<ChatMessage, { role: 'user' }>, kind: UsageKind) {
+    const turn: ToolContext['turn'] = { startedAt: Date.now(), sent: [], quiet: kind === 'console', tools: [] };
+    const toolCtx: ToolContext = { ...this.ctx, user, isAdmin: user.role === 'admin', turn };
+    const answer = kind !== 'event' && !incoming.images?.length && this.ctx.config.REQUEST_CONFIRM
+      ? await this.confirmationReply(toolCtx, incoming.content) : undefined;
+    const reply = answer ?? await this.loop(user, incoming, kind, toolCtx);
+    return { reply, sent: turn.sent, toolCtx };
   }
 
-  private async loop(user: User, incoming: Extract<ChatMessage, { role: 'user' }>, kind: UsageKind, turn: ToolContext['turn']): Promise<string> {
+  private async confirmationReply(ctx: ToolContext, text: string) {
+    const pending = takeChoices(ctx);
+    if (!pending) return;
+    const selected = pickChoice(text, pending.choices);
+    if (!selected) return;
+    if (selected === 'cancel') return 'Alles klar, ich frage nichts an. Falls du einen anderen Titel meinst, schick mir gern das Erscheinungsjahr.';
+    if (selected === 'choose') {
+      ctx.turn.choices = pending.choices;
+      ctx.turn.expires = pending.expires;
+      return question(pending.choices);
+    }
+    ctx.turn.approved = selected;
+    try {
+      const result = await requestMedia.run(selected, ctx) as { ok:true; status?:string } | { ok:false; reason:string };
+      if (!result.ok) return result.reason;
+      return `„${selected.title}“ ist angefragt.` + (result.status === 'wartet auf Freigabe'
+        ? ' Die Freigabe steht noch aus.' : '');
+    } catch (error) {
+      if (error instanceof ToolError) return error.message;
+      ctx.logger.warn({ user: ctx.user.id, tmdbId: selected.tmdbId }, 'Medienanfrage konnte nicht bestätigt werden');
+      return 'Ich konnte die Anfrage beim Dienst nicht bestätigen. Bitte prüfe den Stand mit /anfragen, bevor du es erneut versuchst.';
+    }
+  }
+
+  private async loop(user: User, incoming: Extract<ChatMessage, { role: 'user' }>, kind: UsageKind, toolCtx: ToolContext): Promise<string> {
     const { config, repo, services, logger } = this.ctx;
     const isAdmin = user.role === 'admin';
     const tools: Tool[] = isAdmin ? adminTools : userTools;
     const specs = isAdmin ? this.adminSpecs : this.userSpecs;
-    const toolCtx: ToolContext = { ...this.ctx, user, isAdmin, turn };
+    const { turn } = toolCtx;
 
     const system = isAdmin ? adminSystemPrompt(config, services, repo, user) : userSystemPrompt(config, services, repo, user);
     const history: ChatMessage[] = repo.recentMessages(user.id, config.HISTORY_LIMIT).map((m) =>
@@ -105,6 +134,7 @@ export class Agent {
         logger.debug({ tool: call.name, output: output.slice(0, 500) }, 'Tool-Ergebnis');
         messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: output });
       }
+      if (config.REQUEST_CONFIRM && turn.choices?.length) return question(turn.choices);
     }
 
     // Too many tool rounds: ask the model for a final answer without tools.

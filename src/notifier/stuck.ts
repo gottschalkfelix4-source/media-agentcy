@@ -42,7 +42,7 @@ export async function checkStuckRequests(ctx: AppContext): Promise<StuckResult> 
   const seen = new Set<string>();
   const due = repo
     .pendingBotRequests()
-    .filter((r): r is BotRequest & { tmdb_id: number } => !!r.tmdb_id && ageDays(r.created_at) >= days && ownsRequest(repo, r))
+    .filter((r): r is BotRequest & { tmdb_id: number } => !!ctx.services[r.source] && !!r.tmdb_id && ageDays(r.created_at) >= days && ownsRequest(repo, r))
     .filter((r) => {
       const last = repo.getKv(`stuck_check:${r.id}`);
       return !last || Date.now() - Date.parse(last) > RECHECK_MS;

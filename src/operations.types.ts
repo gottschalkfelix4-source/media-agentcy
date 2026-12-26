@@ -11,6 +11,8 @@ export interface Operations {
   jobs: { name: string; minutes: number; running: boolean; history: { at: string; ok: boolean; duration: number }[] }[];
   deliveries: { id: number; user_id: number; status: string; attempts: number; updated: number; due: number }[];
   backups: string[];
+  lastBackup?: string;
+  failedDeliveries: number;
   fallback: string;
   providers: { id: string; name: string; active: boolean }[];
   audit?: { disks: string[]; findings: string[]; count: number; at: number };

@@ -141,7 +141,10 @@ backdate('tickets', 'created_at', t4.id, 4 * H);
 repo.addBotRequest({ user_id: anna.id, source: 'seerr', external_id: '101', tmdb_id: 693134, media_type: 'movie', title: 'Dune: Part Two' });
 db.prepare("UPDATE bot_requests SET notified_at = datetime('now', '-1 day'), created_at = datetime('now', '-2 days') WHERE id = ?").run(lastId('bot_requests'));
 repo.addBotRequest({ user_id: clara.id, source: 'seerr', external_id: '102', tmdb_id: 95396, media_type: 'tv', title: 'Severance' });
+repo.markNotified('partial', String(lastId('bot_requests')), clara.id);
 backdate('bot_requests', 'created_at', lastId('bot_requests'), 49);
+repo.addBotRequest({ user_id: anna.id, source: 'seerr', external_id: '103', tmdb_id: 157336, media_type: 'movie', title: 'Interstellar', via: 'web', owner_key: 'seerr:3' });
+backdate('bot_requests', 'created_at', lastId('bot_requests'), 4 * D);
 repo.addBotRequest({ user_id: ben.id, source: 'ombi', external_id: '7', tmdb_id: 209867, media_type: 'tv', title: 'Frieren: Beyond Journey’s End' });
 backdate('bot_requests', 'created_at', lastId('bot_requests'), 8 * D);
 
@@ -220,6 +223,10 @@ app.ctx.services.seerr = {
 } as never;
 
 // Fake WhatsApp connection so the status pages have something to show.
+db.prepare("INSERT INTO outbox(user_id,mode,payload,status,attempts,updated) VALUES(?,'template','[]','failed',6,?)")
+  .run(anna.id, Date.now() - 3 * 60_000);
+const { dailyBackup } = await import('../src/db/backups.js');
+await dailyBackup(db, app.ctx.config.dbFile);
 const whatsapp = {
   state: 'open',
   me: { id: '4915100000099', name: 'Kino-Bot' },

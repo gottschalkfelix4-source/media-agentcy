@@ -17,7 +17,10 @@ Die Warteschlange erfasst die zentralen Nutzerhinweise, Admin-Meldungen, Wochenr
 - Alle sechs Stunden prüft der Bot Radarr und Sonarr auf Speicherknappheit, Download- und Importprobleme, fehlende Episoden und auffällige Filmdateien. Er vergleicht pro Lauf bis zu 20 Filme mit Jellyfin. Hinweise allein lösen keine Löschung aus.
 - Optional das Filmverzeichnis **schreibgeschützt** mit demselben Pfad wie in Radarr einbinden, etwa `-v /mnt/user/Filme:/movies:ro -e MEDIA_CHECK_ROOT=/movies`. FFmpeg prüft die ersten zehn Sekunden unterstützter Filmdateien. Die Stichprobe erkennt keine Fehler außerhalb dieses Ausschnitts. Bei lokalen Installationen muss FFmpeg im Suchpfad liegen.
 - Bei überwachten Reparaturen prüft der Bot die Datei. Nach 72 Stunden ohne Nachweis informiert er den Admin. [Unraid-Monitor](../unraid/monitor.md)
-- Unter **Aufräumen** schützt `CLEANUP_PROTECTED=movie:123,tv:456` einzelne TMDB-IDs. `CLEANUP_GRACE=true` sperrt die Freigabe für 24 Stunden ab Nutzerzustimmung. Danach muss der Admin erneut freigeben. `CLEANUP_REQUIRE_BIN=true` verlangt einen in Radarr bzw. Sonarr eingerichteten Papierkorb. Beide Schalter sind anfangs aus.
+- Unter **Aufräumen** schützt `CLEANUP_PROTECTED=movie:123,tv:456` einzelne TMDB-IDs. `CLEANUP_GRACE=true` sperrt die Freigabe für 24 Stunden ab Nutzerzustimmung. Danach muss der Admin erneut freigeben.
+- Richte in Radarr und Sonarr unter Medienverwaltung den Papierkorb ein. Vor dem Löschen eines Titels und vor dem Ersetzen einer vorhandenen Datei prüft der Bot, ob der betreffende Dienst einen Papierkorbpfad meldet. Bei leerem Pfad oder fehlender Auskunft stoppt der Vorgang. Die bisherige Einstellung `CLEANUP_REQUIRE_BIN` entfällt. Schreibrechte und Aufbewahrungsdauer verwaltet der jeweilige Dienst.
+- Löschfragen und Zustimmungen gelten nur für die zugehörige Anfrage und den ursprünglichen Nutzer. Ein Kontowechsel oder eine Sperre hebt offene Freigaben auf. Beim Update verfallen ältere Freigaben ohne nachweisbare Anfrage-ID. Hat Radarr oder Sonarr die Löschung bestätigt, werden die abgeschlossenen Anfragen dieses Titels archiviert. Eine spätere neue Bestellung bleibt möglich.
+- Beim erfolgreichen vollständigen Abgleich eines Dienstes archiviert der Bot Anfragen, die mindestens 30 Tage durchgehend abgelehnt oder ausdrücklich als fehlend gemeldet wurden. Offene Anfragen, unklare Zuordnungen und vorübergehende Netzwerkfehler lösen keine Altersbereinigung aus. Das Archiv behält die ursprüngliche Zuordnung in der Datenbank. Die Bereinigung löscht keine Medien.
 
 ## KI-Test und Ersatzanbieter
 
@@ -39,7 +42,7 @@ docker compose run --rm --no-deps media-agentcy node dist/cli/restore.js daily-2
 docker compose start media-agentcy
 ```
 
-Ohne Compose im gebauten Projekt bei gestopptem Bot `node dist/cli/restore.js daily-2026-12-13.db --offline` mit demselben `DATA_DIR` ausführen. Die Wiederherstellung ersetzt die aktuelle Datenbank. Wenn sie vorhanden und lesbar ist, wird sie zuvor als `before-restore-*.db` gesichert. Diese Kopien werden nicht automatisch entfernt. Anschließend neu anmelden und offene Versandaufträge vor einem manuellen Neuversand prüfen.
+Ohne Compose im gebauten Projekt bei gestopptem Bot `node dist/cli/restore.js daily-2026-12-13.db --offline` mit demselben `DATA_DIR` ausführen. Die Wiederherstellung prüft zuerst eine separate Kopie. Dann sichert sie die bisherige Datenbank samt vorhandenen SQLite-Begleitdateien unter `backups/before-restore-*.db`, auch wenn die Datenbank beschädigt ist. Diese Dateien zusammen aufbewahren. Sie werden nicht automatisch entfernt. Nach dem Wiederherstellen neu anmelden und offene Versandaufträge vor einem manuellen Neuversand prüfen.
 
 ## Frühere Version unter Unraid
 

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { protectedTitle, stillDeletable } from '../notifier/cleanup.js';
+import { validCleanup } from '../db/requestOwnership.js';
+import { requireRecycleBin } from '../integrations/arr.js';
 import { notifyAdmins, userLabel } from './context.js';
 import { defineTool, ToolError } from './tool.js';
 
@@ -18,6 +20,7 @@ export const answerCleanup = defineTool({
     const offer = ctx.repo.getCleanupOffer(offerId);
     if (!offer || offer.user_id !== ctx.user.id) throw new ToolError('Diese Löschfrage gibt es nicht.');
     if (offer.status !== 'asked') throw new ToolError('Diese Löschfrage ist schon beantwortet.');
+    if (!validCleanup(ctx.repo, offer, 'asked')) throw new ToolError('Diese Löschfrage ist nicht mehr gültig.');
 
     if (!agree) {
       ctx.repo.updateCleanupOffer(offer.id, { status: 'declined' });
@@ -39,6 +42,7 @@ export const answerCleanup = defineTool({
     const size = offer.media_type === 'movie'
       ? await ctx.services.radarr?.find({ tmdbId: offer.tmdb_id }).then(([m]) => m?.file?.size).catch(() => undefined)
       : await ctx.services.sonarr?.find({ tmdbId: offer.tmdb_id }).then(([s]) => s?.size).catch(() => undefined);
+    if (!validCleanup(ctx.repo, offer, 'agreed')) throw new ToolError('Die Zuordnung hat sich geändert. Die Freigabe wurde gestoppt.');
     await notifyAdmins(
       ctx,
       `🧹 *Löschfreigabe* (Ticket #${ticket.id}, Angebot ${offer.id}): ${userLabel(ctx.user)} hat ${kind(offer.media_type)} *${offer.title}* angefragt, komplett gesehen und stimmt dem Löschen zu. Platzbedarf: ${size ?? 'unbekannt'}. TMDB: ${offer.media_type}:${offer.tmdb_id}.${ctx.config.CLEANUP_GRACE ? ' Freigabe frühestens in 24 Stunden.' : ''}\n\nAntworte "löschen" (oder "behalten"), dann setze ich es um.`,
@@ -96,44 +100,52 @@ export const decideCleanup = defineTool({
       const { sonarr, radarr, seerr } = ctx.services;
       if (ctx.config.CLEANUP_GRACE && !(Date.now() - Date.parse(offer.answered_at + 'Z') >= 86400000))
         throw new ToolError('24 Stunden Wartezeit nach Zustimmung noch nicht abgelaufen.');
-      const service = offer.media_type === 'movie' ? radarr : sonarr;
-      if (ctx.config.CLEANUP_REQUIRE_BIN && !(await service?.hasRecycleBin())) throw new ToolError('Papierkorb fehlt.');
       if (!(await stillDeletable(ctx, offer).catch(() => false))) {
         ctx.repo.logAction(offer.user_id, offer.ticket_id, 'cleanup_blocked', { offerId });
         throw new ToolError('Titel geschützt, noch offen oder Prüfung unvollständig. Bitte später erneut prüfen.');
       }
       const beforeDelete = () => {
-        if (ctx.repo.getCleanupOffer(offerId)?.status !== 'agreed' || protectedTitle(ctx, offer.media_type, offer.tmdb_id)) throw new ToolError('Freigabe nicht mehr gültig.');
+        if (!validCleanup(ctx.repo, offer, 'agreed') || protectedTitle(ctx, offer.media_type, offer.tmdb_id))
+          throw new ToolError('Freigabe nicht mehr gültig.');
+        if (ctx.repo.pendingBotRequests().some(r => r.tmdb_id === offer.tmdb_id && r.media_type === offer.media_type && !r.source_issue))
+          throw new ToolError('Für diesen Titel ist noch eine Anfrage offen.');
         ctx.repo.logAction(offer.user_id, offer.ticket_id, 'cleanup_started', { offerId, admin: ctx.user.id });
+        return ctx.repo.latestRequestId(offer);
       };
+      let throughId: number;
       if (offer.media_type === 'movie') {
         if (!radarr) throw new ToolError('Radarr ist nicht konfiguriert, ich kann den Film nicht löschen.');
         const [m] = await radarr.find({ tmdbId: offer.tmdb_id });
         if (!m) throw new ToolError('Der Film ist in Radarr nicht (mehr) vorhanden.');
-        beforeDelete();
+        await requireRecycleBin(radarr);
+        throughId = beforeDelete();
         await radarr.deleteMovie(m.radarrId);
       } else {
         if (!sonarr) throw new ToolError('Sonarr ist nicht konfiguriert, ich kann die Serie nicht löschen.');
         const [s] = await sonarr.find({ tmdbId: offer.tmdb_id });
         if (!s) throw new ToolError('Die Serie ist in Sonarr nicht (mehr) vorhanden.');
-        beforeDelete();
+        await requireRecycleBin(sonarr);
+        throughId = beforeDelete();
         await sonarr.deleteSeries(s.sonarrId);
       }
+      // Retire completed orders as soon as the library confirms the deletion, even if Seerr is offline.
+      ctx.repo.completeCleanup(offer, throughId);
       // Jellyseerr keeps showing the title as available otherwise, and nobody could request it again.
       let seerrNote: string | undefined;
       if (seerr) {
         try {
           const id = (await seerr.details(offer.media_type, offer.tmdb_id)).mediaInfo?.id;
-          if (id) await seerr.removeMedia(id);
+          if (ctx.repo.latestRequestId(offer) > throughId)
+            seerrNote = 'Eine neue Anfrage liegt vor. Der Jellyseerr-Eintrag bleibt bestehen.';
+          else if (id) await seerr.removeMedia(id);
         } catch (err) {
           seerrNote = `Jellyseerr-Eintrag konnte nicht entfernt werden: ${(err as Error).message}`;
         }
       }
-      ctx.repo.updateCleanupOffer(offer.id, { status: 'deleted' });
       close('Titel auf Wunsch des Nutzers gelöscht');
       ctx.repo.logAction(offer.user_id, offer.ticket_id, 'cleanup_deleted', { offerId: offer.id, title: offer.title });
       ctx.notify.notify({
-        userId: offer.user_id, key: 'cleanup-deleted:' + offer.id, dedupe:'once',
+        userId: offer.user_id, key: 'cleanup-deleted:' + offer.id, requestId: offer.request_id!, dedupe:'once',
         event: `${kind(offer.media_type)} "${offer.title}" wurde wie besprochen vom Server gelöscht. Sag dem Nutzer kurz Bescheid und danke ihm. Wenn er es später nochmal sehen will, kann er es jederzeit neu anfragen.`,
         template: '„' + offer.title + '“ wurde wie besprochen gelöscht. Danke für deine Rückmeldung!',
       });

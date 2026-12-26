@@ -3,10 +3,10 @@ import { parseInfra, requestRestart, reviewInfra, infraReport } from '../src/not
 import { recommendations } from '../src/agent/discovery.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { dailyBackup, restore, snapshots } from '../src/db/backups.js';
+import { dailyBackup, lastGoodBackup, restore, snapshots } from '../src/db/backups.js';
 import { openDatabase } from '../src/db/database.js';
 import { Repo } from '../src/db/repo.js';
 import { NotificationCenter } from '../src/notifier/notifications.js';
@@ -394,6 +394,49 @@ test('daily snapshot is unique, validates the requested name and restores an off
   const restored = new Repo(openDatabase(file));
   assert.equal(restored.getKv('test'),'old');
   restored.db.close();
+});
+
+test('a verified backup replaces a damaged database offline and preserves its original sidecars', async () => {
+  const { file, repo, user } = setup();
+  repo.setKv('answer','ok');
+  repo.db.exec("INSERT INTO web_sessions(token_hash,expires_at) VALUES('session','2100-01-01')");
+  repo.db.prepare("INSERT INTO outbox(user_id,mode,payload,status,updated) VALUES(?,'template','[]','retry',0)").run(user.id);
+  assert.equal(lastGoodBackup(file), undefined);
+  await dailyBackup(repo.db, file);
+  repo.db.close();
+  const { names, dir } = snapshots(file);
+  assert.ok(lastGoodBackup(file));
+  const data = readFileSync(path.join(dir,names[0]));
+  for (const suffix of ['', '-wal', '-shm', '-journal']) writeFileSync(file + suffix, 'broken' + suffix);
+  await restore(file, names[0]);
+  const recovery = readdirSync(dir).find(n => /^before-restore-\d+\.db$/.test(n));
+  assert.ok(recovery);
+  for (const suffix of ['', '-wal', '-shm', '-journal'])
+    assert.equal(readFileSync(path.join(dir, recovery + suffix), 'utf8'), 'broken' + suffix);
+  assert.deepEqual(readFileSync(path.join(dir,names[0])), data);
+  const restored = new Repo(openDatabase(file));
+  assert.equal(restored.getKv('answer'), 'ok');
+  assert.equal(restored.db.prepare('SELECT * FROM web_sessions').get(), undefined);
+  assert.equal(restored.db.prepare('SELECT status FROM outbox').get()?.status, 'failed');
+  restored.db.close();
+});
+
+test('an invalid daily copy is never reported as good and cannot overwrite the active database', async () => {
+  const { file, repo } = setup();
+  repo.setKv('answer','safe');
+  await dailyBackup(repo.db,file);
+  const { names, dir } = snapshots(file);
+  assert.ok(lastGoodBackup(file));
+  repo.db.close();
+  const original = readFileSync(file);
+  writeFileSync(path.join(dir,names[0]), 'broken');
+  assert.equal(lastGoodBackup(file), undefined);
+  await assert.rejects(restore(file,names[0]));
+  assert.deepEqual(readFileSync(file), original);
+  const healthy = new Repo(openDatabase(file));
+  await dailyBackup(healthy.db,file);
+  assert.ok(lastGoodBackup(file));
+  healthy.db.close();
 });
 
 test('fallback uses its own model and excludes provider-specific assistant data',async () => {

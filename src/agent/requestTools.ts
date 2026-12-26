@@ -273,7 +273,7 @@ async function libraryState(ctx: ToolContext, type: MediaType, tmdbId: number, n
 
 /** Diagnostics are read-only. Only actual submissions and verified website imports can subscribe a user. */
 function isTracked(ctx: ToolContext, t: { type: MediaType; tmdbId: number; requestId?: number }) {
-  return ctx.repo.pendingBotRequests().some(b => b.user_id === ctx.user.id && b.tmdb_id === t.tmdbId &&
+  return ctx.repo.pendingBotRequests(ctx.user.id).some(b => b.tmdb_id === t.tmdbId &&
     b.media_type === t.type && (!t.requestId || (b.source === 'seerr' && b.external_id === String(t.requestId))) &&
     ownsRequest(ctx.repo, b));
 }

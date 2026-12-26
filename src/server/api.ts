@@ -10,7 +10,7 @@ import { userLabel } from '../agent/context.js';
 import { isEmail, onboardOnApproval, onboardSilo, onboardUser, type OnboardResult } from '../agent/onboarding.js';
 import { config, type Config } from '../config.js';
 import type { TicketStatus, User, UserPatch } from '../db/repo.js';
-import { linkConflict, ownsRequest } from '../db/requestOwnership.js';
+import { linkConflict, requestView } from '../db/requestOwnership.js';
 import { bus, type AppEvent } from '../events.js';
 import { createServices, enabledServices, pingAll, type Services } from '../integrations/index.js';
 import { createProvider, LLMError } from '../llm/index.js';
@@ -22,7 +22,6 @@ import { LlmProviders, VALUE_KEYS, type ProviderPatch } from '../settings/provid
 import { GROUPS } from '../settings/registry.js';
 import type { WhatsAppClient } from '../whatsapp/client.js';
 import { SESSION_COOKIE, type WebAuth } from './auth.js';
-import { syncRequests } from '../notifier/requestSync.js';
 import { ticketFinalKey } from '../notifier/notifications.js';
 import { getMaintenance, getOutage, setMaintenance } from '../notifier/outage.js';
 import { syncAccounts, normalizePhone } from './userImport.js';
@@ -297,7 +296,8 @@ export function createApi(deps: ApiDeps) {
         week: repo.countSince('messages', '-7 days', "AND role = 'user'"),
         byDay: repo.messagesByDay(30),
       },
-      requests: { week: repo.countSince('bot_requests', '-7 days'), total: repo.countSince('bot_requests', '-100 years'), pending: repo.pendingBotRequests().filter(r => ownsRequest(repo, r)).length },
+      requests: { week: repo.countSince('bot_requests', '-7 days', 'AND archived_at IS NULL'), total: repo.countSince('bot_requests', '-100 years', 'AND archived_at IS NULL'),
+        pending: repo.pendingBotRequests().map(requestView(repo, ctx.services)).filter(r => !r.hold_reason).length },
       usage: { today: repo.usageTotals('start of day'), month: repo.usageTotals('-30 days') },
       busy,
       pendingUsers: repo.listUsers('pending').map((u) => ({ id: u.id, name: u.display_name ?? u.push_name, wa_id: u.wa_id, created_at: u.created_at })),
@@ -758,13 +758,16 @@ export function createApi(deps: ApiDeps) {
 
   api.post('/requests/sync', async (c) => {
     if (!ctx.services.seerr && !ctx.services.ombi) throw new HttpError(400, 'Weder Jellyseerr noch Ombi ist eingerichtet.');
-    return c.json(await syncRequests(ctx, { full: true }));
+    const result = await poller.syncWebsite();
+    if (!result) throw new HttpError(409, 'Die Anfragen werden bereits geprüft.');
+    return c.json(result);
   });
 
   function requestHistory(userId: number | undefined, limit: number) {
+    const view = requestView(repo, ctx.services);
     return repo.listBotRequests({ userId, limit }).map(r => {
-      const { owner_key, ...request } = r;
-      return { ...request, owner_verified: ownsRequest(repo, r) };
+      const { owner_key, source_issue, issue_since, archived_at, ...request } = r;
+      return { ...request, ...view(r) };
     });
   }
   api.get('/requests', (c) => c.json(requestHistory(Number(c.req.query('userId')) || undefined, 300)));

@@ -221,6 +221,26 @@ const MIGRATIONS: string[] = [
       WHERE json_extract(value,'$.key') GLOB 'available:*' OR json_extract(value,'$.key') GLOB 'partial:*');
   UPDATE outbox SET status='cancelled' WHERE status IN ('buffered','sending','retry','failed') AND payload='[]';
   `,
+  `
+  ALTER TABLE bot_requests ADD COLUMN source_issue TEXT;
+  CREATE INDEX idx_requests_pending ON bot_requests(user_id, created_at DESC) WHERE notified_at IS NULL;
+  `,
+  `
+  -- Keep the original external IDs reserved even after a title leaves the active lists.
+  ALTER TABLE bot_requests ADD COLUMN archived_at TEXT;
+  ALTER TABLE bot_requests ADD COLUMN issue_since TEXT;
+  UPDATE bot_requests SET issue_since=datetime('now') WHERE source_issue IS NOT NULL;
+  UPDATE bot_requests AS r SET archived_at=datetime('now') WHERE notified_at IS NOT NULL AND EXISTS (
+    SELECT 1 FROM cleanup_offers o WHERE o.status='deleted' AND o.media_type=r.media_type AND o.tmdb_id=r.tmdb_id
+      AND datetime(o.answered_at) >= datetime(r.notified_at) AND datetime(o.answered_at) >= datetime(r.created_at)
+  );
+  ALTER TABLE cleanup_offers ADD COLUMN request_id INTEGER REFERENCES bot_requests(id) ON DELETE SET NULL;
+  ALTER TABLE cleanup_offers ADD COLUMN recipient TEXT;
+  -- Old approvals have no provable link to an individual request or phone.
+  UPDATE tickets SET status='resolved', resolved_at=datetime('now'), resolution='Alte Löschfreigabe ohne eindeutigen Anfragebezug aufgehoben'
+    WHERE id IN (SELECT ticket_id FROM cleanup_offers WHERE status='agreed');
+  UPDATE cleanup_offers SET status='expired' WHERE status IN ('asked','agreed');
+  `,
 ];
 
 export function openDatabase(file: string): DatabaseSync {

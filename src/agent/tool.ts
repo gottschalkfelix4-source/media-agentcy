@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { User } from '../db/repo.js';
+import type { MediaChoice } from './mediaConfirmation.js';
 import type { ToolSpec } from '../llm/index.js';
 import type { AppContext } from './context.js';
 
@@ -10,7 +11,10 @@ export interface ToolContext extends AppContext {
    * The current agent run: when it started and what tools sent to the user meanwhile (stored in the chat
    * history). quiet = web console, tools must not message the user's WhatsApp.
    */
-  turn: { startedAt: number; sent: string[]; quiet?: boolean; /** Tools called so far in this run. */ tools?: string[] };
+  turn: {
+    startedAt: number; sent: string[]; quiet?: boolean; tools?: string[];
+    choices?: MediaChoice[]; approved?: MediaChoice; expires?: number;
+  };
 }
 
 export interface Tool<S extends z.ZodObject = z.ZodObject> {

@@ -79,12 +79,17 @@ export interface BotRequest {
   via: 'web' | null;
   /** 'bot' = submitted in chat, service account key = verified web import, NULL = unverified history. */
   owner_key: string | null;
+  source_issue: 'declined' | 'missing' | 'mismatch' | null;
+  issue_since: string | null;
+  archived_at: string | null;
 }
 
-export type CleanupStatus = 'asked' | 'agreed' | 'declined' | 'deleted' | 'rejected';
+export type CleanupStatus = 'asked' | 'agreed' | 'declined' | 'deleted' | 'rejected' | 'expired';
 
 export interface CleanupOffer {
   id: number;
+  request_id: number | null;
+  recipient: string | null;
   user_id: number;
   tmdb_id: number;
   media_type: 'movie' | 'tv';
@@ -186,7 +191,13 @@ export class Repo {
     if (!keys.length) return;
     const sets = keys.map((k) => `${k} = ?`).join(', ');
     const values = keys.map((k) => (patch as Record<string, SQLInputValue>)[k] ?? null);
+    const identity = ['status','wa_jid','seerr_user_id','ombi_username','jellyfin_user_id','plex_username','silo_username'];
+    const before = keys.some(k => identity.includes(k)) ? this.getUser(id) : undefined;
     this.run(`UPDATE users SET ${sets} WHERE id = ?`, ...values, id);
+    if (before && keys.some((k,i) => identity.includes(k) && (k !== 'wa_jid' || before.wa_jid) && before[k as keyof User] !== values[i])) {
+      this.expireCleanupOffers('user_id=?', id);
+      this.deleteKv('media_confirm:' + id);
+    }
     // last_seen_at alone changes on every message; the message event covers that.
     if (keys.some((k) => k !== 'last_seen_at' && k !== 'wa_jid' && k !== 'push_name')) bus.emitEvent({ type: 'user', userId: id });
   }
@@ -227,8 +238,9 @@ export class Repo {
   // ---------- messages / memory ----------
 
   addMessage(userId: number, role: StoredMessage['role'], content: string, via?: 'admin') {
-    this.run('INSERT INTO messages (user_id, role, content, via) VALUES (?, ?, ?, ?)', userId, role, content, via ?? null);
+    const result = this.run('INSERT INTO messages (user_id, role, content, via) VALUES (?, ?, ?, ?)', userId, role, content, via ?? null);
     bus.emitEvent({ type: 'message', userId });
+    return Number(result.lastInsertRowid);
   }
 
   recentMessages(userId: number, limit: number) {
@@ -269,6 +281,7 @@ export class Repo {
   }
 
   clearHistory(userId: number) {
+    this.deleteKv('media_confirm:' + userId);
     this.run('UPDATE messages SET summarized = 1 WHERE user_id = ?', userId);
   }
 
@@ -367,14 +380,59 @@ export class Repo {
     return this.all<BotRequest>('SELECT * FROM bot_requests WHERE source=? AND external_id=?', source, externalId);
   }
 
-  bindWebRequest(id: number, ownerKey: string) {
-    this.run("UPDATE bot_requests SET owner_key=? WHERE id=? AND via='web' AND owner_key IS NULL", ownerKey, id);
+  bindWebRequest(r: BotRequest, ownerKey: string) {
+    if (this.run("UPDATE bot_requests SET owner_key=? WHERE id=? AND via='web' AND owner_key IS NULL", ownerKey, r.id).changes)
+      bus.emitEvent({ type: 'request', userId: r.user_id });
+  }
+
+  setRequestIssue(r: BotRequest, issue: BotRequest['source_issue']) {
+    if (r.archived_at || issue === r.source_issue) return;
+    if (this.run(`UPDATE bot_requests SET source_issue=?, issue_since=CASE WHEN ? IS NOT NULL THEN datetime('now') END
+      WHERE id=? AND archived_at IS NULL AND source_issue IS ?`, issue, issue, r.id, r.source_issue).changes) {
+      if (issue) this.expireCleanupOffers('request_id=?', r.id);
+      bus.emitEvent({ type: 'request', userId: r.user_id });
+    }
+  }
+
+  /** Retain the identity of a retired order so a later import cannot reassign it. */
+  archiveRequest(r: BotRequest) {
+    if (!this.run("UPDATE bot_requests SET archived_at=datetime('now') WHERE id=? AND archived_at IS NULL", r.id).changes) return;
+    this.expireCleanupOffers('request_id=?', r.id);
+    this.deleteKv('cleanup_check:' + r.id);
+    this.deleteKv('stuck_check:' + r.id);
+    this.deleteKv('stuck_reported:' + r.id);
+    bus.emitEvent({ type: 'request', userId: r.user_id });
+  }
+
+  archiveStaleRequests(source: BotRequest['source'], rechecking: Set<number>) {
+    const rows = this.all<BotRequest>(`SELECT * FROM bot_requests WHERE source=? AND archived_at IS NULL
+      AND source_issue IN ('declined','missing') AND issue_since <= datetime('now','-30 days')`, source);
+    for (const r of rows) if (!rechecking.has(r.id)) this.archiveRequest(r);
+  }
+
+  latestRequestId(offer: CleanupOffer) {
+    return this.get<{id:number|null}>('SELECT max(id) AS id FROM bot_requests WHERE media_type=? AND tmdb_id=?',
+      offer.media_type, offer.tmdb_id)?.id ?? 0;
+  }
+
+  completeCleanup(offer: CleanupOffer, throughId: number) {
+    this.db.exec('BEGIN');
+    try {
+      this.updateCleanupOffer(offer.id, { status: 'deleted' });
+      const rows = this.all<BotRequest>(`SELECT * FROM bot_requests WHERE media_type=? AND tmdb_id=? AND id<=?
+        AND notified_at IS NOT NULL AND archived_at IS NULL`, offer.media_type, offer.tmdb_id, throughId);
+      for (const row of rows) this.archiveRequest(row);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   /** Same request already tracked for this user (by request id, or by title id when the id differs, e.g. a bot request re-imported). */
   hasBotRequest(userId: number, source: string, externalId: string, tmdbId: number | null, mediaType: string) {
     return !!this.get(
-      'SELECT 1 FROM bot_requests WHERE user_id = ? AND ((source = ? AND external_id = ?) OR (tmdb_id IS NOT NULL AND tmdb_id = ? AND media_type = ?))',
+      'SELECT 1 FROM bot_requests WHERE archived_at IS NULL AND user_id = ? AND ((source = ? AND external_id = ?) OR (tmdb_id IS NOT NULL AND tmdb_id = ? AND media_type = ?))',
       userId,
       source,
       externalId,
@@ -383,12 +441,19 @@ export class Repo {
     );
   }
 
-  pendingBotRequests() {
-    return this.all<BotRequest>('SELECT * FROM bot_requests WHERE notified_at IS NULL');
+  pendingBotRequests(userId?: number) {
+    return userId === undefined
+      ? this.all<BotRequest>('SELECT * FROM bot_requests WHERE archived_at IS NULL AND notified_at IS NULL')
+      : this.all<BotRequest>('SELECT * FROM bot_requests WHERE archived_at IS NULL AND notified_at IS NULL AND user_id=? ORDER BY created_at DESC, id DESC', userId);
   }
 
   botRequestsForUser(userId: number, limit = 20) {
-    return this.all<BotRequest>('SELECT * FROM bot_requests WHERE user_id = ? ORDER BY id DESC LIMIT ?', userId, limit);
+    return this.all<BotRequest>('SELECT * FROM bot_requests WHERE archived_at IS NULL AND user_id = ? ORDER BY id DESC LIMIT ?', userId, limit);
+  }
+
+  recentAvailableRequests(userId: number) {
+    return this.all<BotRequest>(`SELECT * FROM bot_requests WHERE archived_at IS NULL AND user_id = ? AND notified_at IS NOT NULL
+      ORDER BY notified_at DESC, created_at DESC, id DESC LIMIT 20`, userId);
   }
 
   deleteBotRequest(r: Pick<BotRequest, 'id' | 'user_id'>) {
@@ -396,8 +461,9 @@ export class Repo {
     bus.emitEvent({ type: 'request', userId: r.user_id });
   }
 
-  markBotRequestNotified(id: number) {
-    this.run("UPDATE bot_requests SET notified_at = datetime('now') WHERE id = ?", id);
+  markBotRequestNotified(r: BotRequest) {
+    if (this.run("UPDATE bot_requests SET notified_at = datetime('now') WHERE id = ? AND notified_at IS NULL", r.id).changes)
+      bus.emitEvent({ type: 'request', userId: r.user_id });
   }
 
   wasNotified(source: string, externalId: string, userId: number) {
@@ -425,12 +491,21 @@ export class Repo {
       externalId,
       userId,
     );
+    if (source === 'partial') bus.emitEvent({ type: 'request', userId });
   }
 
   // ---------- cleanup offers ----------
 
-  createCleanupOffer(o: Pick<CleanupOffer, 'user_id' | 'tmdb_id' | 'media_type' | 'title'>) {
-    const res = this.run('INSERT INTO cleanup_offers (user_id, tmdb_id, media_type, title) VALUES (?, ?, ?, ?)', o.user_id, o.tmdb_id, o.media_type, o.title);
+  private expireCleanupOffers(where: 'user_id=?' | 'request_id=?', id: number) {
+    const changed = this.all<{ticket_id:number|null}>(`UPDATE cleanup_offers SET status='expired'
+      WHERE ${where} AND status IN ('asked','agreed') RETURNING ticket_id`, id);
+    for (const o of changed) if (o.ticket_id)
+      this.updateTicket(o.ticket_id, { status: 'resolved', resolution: 'Löschfreigabe erloschen, Zuordnung oder Anfrage geändert' });
+  }
+
+  createCleanupOffer(r: BotRequest & { tmdb_id: number }, recipient: string) {
+    const res = this.run('INSERT INTO cleanup_offers (user_id, tmdb_id, media_type, title, request_id, recipient) VALUES (?, ?, ?, ?, ?, ?)',
+      r.user_id, r.tmdb_id, r.media_type, r.title, r.id, recipient);
     return this.getCleanupOffer(Number(res.lastInsertRowid))!;
   }
 
@@ -440,7 +515,7 @@ export class Repo {
 
   /** Offers for this title and user, whatever the outcome (a declined one is never asked again). */
   cleanupOfferFor(userId: number, tmdbId: number, mediaType: string) {
-    return this.get<CleanupOffer>('SELECT * FROM cleanup_offers WHERE user_id = ? AND tmdb_id = ? AND media_type = ? ORDER BY id DESC', userId, tmdbId, mediaType);
+    return this.get<CleanupOffer>("SELECT * FROM cleanup_offers WHERE user_id=? AND tmdb_id=? AND media_type=? AND status NOT IN ('expired','deleted') ORDER BY id DESC", userId, tmdbId, mediaType);
   }
 
   /** Newest offer of the user, e.g. to ask at most one question per week. */
@@ -619,7 +694,7 @@ export class Repo {
         (SELECT content FROM messages m WHERE m.user_id = u.id ORDER BY id DESC LIMIT 1) AS last_message,
         (SELECT role FROM messages m WHERE m.user_id = u.id ORDER BY id DESC LIMIT 1) AS last_message_role,
         (SELECT COUNT(*) FROM tickets t WHERE t.user_id = u.id AND t.status IN ('open', 'auto_fixing', 'escalated')) AS open_tickets,
-        (SELECT COUNT(*) FROM bot_requests r WHERE r.user_id = u.id) AS request_count,
+        (SELECT COUNT(*) FROM bot_requests r WHERE r.user_id = u.id AND r.archived_at IS NULL) AS request_count,
         (SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM llm_usage l WHERE l.user_id = u.id AND l.created_at >= datetime('now', '-30 days')) AS tokens_30d
       FROM users u
       ORDER BY COALESCE(last_message_at, u.created_at) DESC
@@ -691,7 +766,7 @@ export class Repo {
   listBotRequests(opts: { userId?: number; limit?: number } = {}) {
     return this.all<BotRequest & { user_name: string | null }>(
       `SELECT r.*, COALESCE(u.display_name, u.push_name, u.wa_id) AS user_name FROM bot_requests r JOIN users u ON u.id = r.user_id
-       ${opts.userId ? 'WHERE r.user_id = ?' : ''} ORDER BY r.created_at DESC, r.id DESC LIMIT ?`,
+       WHERE r.archived_at IS NULL ${opts.userId ? 'AND r.user_id = ?' : ''} ORDER BY r.created_at DESC, r.id DESC LIMIT ?`,
       ...(opts.userId ? [opts.userId] : []),
       opts.limit ?? 200,
     );
@@ -726,6 +801,7 @@ export class Repo {
     try {
       for (const table of ['messages', 'facts', 'watches', 'bot_requests', 'cleanup_offers', 'tickets']) this.run(`DELETE FROM ${table} WHERE user_id = ?`, id);
       this.deleteKv('recommend_history:' + id);
+      this.deleteKv('media_confirm:' + id);
       for (const prefix of ['quiet:', 'night:', 'password_reset:silo:', 'password_reset:jellyfin:', 'watch_time:', 'sample_playback:'])
         this.deleteKv(prefix + id);
       this.run('DELETE FROM notified WHERE user_id = ?', id);

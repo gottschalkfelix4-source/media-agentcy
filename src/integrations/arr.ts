@@ -1,5 +1,12 @@
 import { ApiClient, formatBytes, titleScore, seg } from './http.js';
 
+export async function requireRecycleBin(service: { hasRecycleBin(): Promise<boolean> }) {
+  const enabled = await service.hasRecycleBin().catch(() => undefined);
+  if (enabled !== true) throw new Error(enabled === false
+    ? 'Kein Papierkorb eingerichtet. Bitte zuerst in Radarr oder Sonarr konfigurieren.'
+    : 'Papierkorb konnte nicht geprüft werden. Der Vorgang wurde gestoppt.');
+}
+
 interface ArrMediaInfo {
   videoCodec?: string;
   audioCodec?: string;
@@ -218,7 +225,10 @@ export class RadarrClient extends ArrBase {
   /** Deletes the current file and searches for a new release. */
   async replaceFile(movieId: number) {
     const movie = await this.api.get<RadarrMovie>(`/movie/${seg(movieId)}`);
-    if (movie.movieFile) await this.api.delete(`/moviefile/${seg(movie.movieFile.id)}`);
+    if (movie.movieFile) {
+      await requireRecycleBin(this);
+      await this.api.delete(`/moviefile/${seg(movie.movieFile.id)}`);
+    }
     this.cache = undefined;
     await this.search(movieId);
     return { deletedFile: movie.movieFile?.relativePath ?? null };
@@ -372,6 +382,7 @@ export class SonarrClient extends ArrBase {
   async replaceEpisodeFiles(seriesId: number, episodeIds: number[]) {
     const eps = (await this.episodes(seriesId)).filter((e) => episodeIds.includes(e.id));
     const fileIds = [...new Set(eps.map((e) => e.episodeFileId).filter((id): id is number => !!id))];
+    if (fileIds.length) await requireRecycleBin(this);
     for (const fid of fileIds) await this.api.delete(`/episodefile/${seg(fid)}`);
     await this.searchEpisodes(episodeIds);
     return { deletedFiles: fileIds.length, episodes: eps.map((e) => `S${e.seasonNumber}E${e.episodeNumber}`) };

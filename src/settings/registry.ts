@@ -230,14 +230,13 @@ export const SETTINGS: SettingDef[] = [
     key: 'CLEANUP_PROTECTED', group: 'cleanup', type: 'text', label: 'Geschützte TMDB-IDs', help: 'Kommagetrennt, z. B. movie:123, tv:456',
   },
   { key: 'CLEANUP_GRACE', group: 'cleanup', type: 'bool', default: 'false', label: '24 Stunden nach Nutzerzustimmung warten' },
-  { key: 'CLEANUP_REQUIRE_BIN', group: 'cleanup', type: 'bool', default: 'false', label: 'Nur mit eingerichtetem Radarr-/Sonarr-Papierkorb löschen' },
   {
     key: 'CLEANUP_OFFERS',
     group: 'cleanup',
     label: 'Nach komplett gesehenen Titeln fragen, ob sie gelöscht werden können',
     type: 'bool',
     default: 'true',
-    help: 'Aus = der Bot fragt nie nach dem Löschen.',
+    help: 'Zum Löschen und Ersetzen muss in Radarr bzw. Sonarr ein Papierkorb eingerichtet sein.',
   },
   {
     key: 'CLEANUP_AFTER_DAYS',

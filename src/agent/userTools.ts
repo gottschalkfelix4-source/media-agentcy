@@ -52,31 +52,22 @@ export const searchMedia = defineTool({
   },
 });
 
-const CONFIRM_TTL_MS = 2 * 3_600_000;
-const confirmKey = (userId: number) => `media_confirm:${userId}`;
-
-/** Titles whose cover the user was shown recently (key "movie:123", at = when it was sent). */
-function shownCards(ctx: ToolContext): { key: string; at: number }[] {
-  try {
-    const list = JSON.parse(ctx.repo.getKv(confirmKey(ctx.user.id)) ?? '[]') as { key: string; at: number }[];
-    return list.filter((c) => Date.now() - c.at < CONFIRM_TTL_MS);
-  } catch {
-    return [];
-  }
-}
-
 const germanDate = (iso: string) => iso.slice(0, 10).split('-').reverse().join('.');
 
 export const confirmMedia = defineTool({
   name: 'confirm_media',
   description:
-    'Schickt dem Nutzer Cover, Titel und Erscheinungsdatum eines Suchtreffers als Bild, damit er bestätigen kann, dass es der richtige Titel ist. Pflicht vor request_media. Bei mehreren möglichen Treffern höchstens 3 nacheinander zeigen.',
-  schema: z.object({ tmdbId: z.number().int(), mediaType }),
-  async run({ tmdbId, mediaType }, ctx) {
+    'Zeigt den Treffer und fragt automatisch einmal nach der Bestätigung. Nur für einen konkreten Bestellwunsch. Bis zu drei Alternativen in derselben Tool-Runde. Gewünschte Staffeln mitgeben.',
+  schema: z.object({ tmdbId: z.number().int().positive(), mediaType,
+    seasons: z.array(z.number().int().positive()).optional().describe('Bei Serien nur die ausdrücklich gewünschten Staffeln, sonst weglassen.') }),
+  async run({ tmdbId, mediaType, seasons }, ctx) {
     const { seerr, ombi } = ctx.services;
     const source = seerr ?? ombi;
     if (!source) throw new ToolError('Kein Anfragesystem (Jellyseerr/Ombi) konfiguriert.');
-    if (ctx.turn.sent.filter((s) => s.startsWith('🖼️')).length >= 3) throw new ToolError('Schon 3 Cover gezeigt. Frag jetzt, welcher Titel gemeint ist.');
+    const choices = ctx.turn.choices ??= [];
+    if (choices.some(c => c.tmdbId === tmdbId && c.mediaType === mediaType)) return { alreadyShown: true };
+    if (choices.length >= 3) throw new ToolError('Schon 3 Cover gezeigt.');
+    if (!seerr && mediaType === 'tv' && seasons?.length) throw new ToolError('Ombi kann hier nur die vollständige Serie anfragen. Bitte darauf hinweisen.');
     const card = await source.card(mediaType, tmdbId);
     if (card.status === 5) return { alreadyAvailable: true, title: card.title, note: 'Der Titel ist schon auf dem Server. Sag das, statt anzufragen.' };
 
@@ -100,22 +91,16 @@ export const confirmMedia = defineTool({
       }
     }
     ctx.turn.sent.push(`🖼️ ${caption}`);
-    const key = `${mediaType}:${tmdbId}`;
-    ctx.repo.setKv(confirmKey(ctx.user.id), JSON.stringify([...shownCards(ctx).filter((c) => c.key !== key), { key, at: Date.now() }].slice(-5)));
-    return {
-      sent: true,
-      title: card.title,
-      date: card.date,
-      instruction:
-        'Cover, Titel und Datum sind beim Nutzer. Frag jetzt in einem kurzen Satz, ob das der richtige Titel ist (Titel und Datum nicht wiederholen). request_media erst, wenn er in seiner nächsten Nachricht zustimmt. Sagt er nein: nach weiteren Details fragen oder den nächsten Treffer zeigen.',
-    };
+    choices.push({ tmdbId, mediaType, title: card.title, year: card.date?.slice(0,4),
+      seasons: mediaType === 'tv' && seasons?.length ? [...new Set(seasons)] : undefined });
+    return { sent: true, title: card.title, date: card.date, instruction: 'Der Bot übernimmt die Bestätigungsfrage und die Antwort selbst.' };
   },
 });
 
 export const requestMedia = defineTool({
   name: 'request_media',
   description:
-    'Fragt einen Film/eine Serie im Namen des Nutzers an (Jellyseerr bevorzugt, sonst Ombi). Nur nach search_media und nachdem der Nutzer den Titel per confirm_media gesehen und bestätigt hat. Der Nutzer wird automatisch benachrichtigt, sobald der Titel verfügbar ist.',
+    'Fragt nach search_media einen Film oder eine Serie an. Nur bei ausgeschalteter Bestätigung selbst aufrufen. Sonst übernimmt der Bot die Bestellung nach confirm_media.',
   schema: z.object({
     tmdbId: z.number().int(),
     mediaType,
@@ -130,15 +115,14 @@ export const requestMedia = defineTool({
         throw new ToolError(`Tageslimit von ${ctx.config.REQUESTS_PER_DAY} Anfragen erreicht. Morgen geht wieder was – oder der Admin hilft.`);
       }
     }
-    const key = `${mediaType}:${tmdbId}`;
     if (ctx.config.REQUEST_CONFIRM) {
-      const shown = shownCards(ctx).find((c) => c.key === key);
-      if (!shown) throw new ToolError('Erst confirm_media aufrufen: Der Nutzer muss Cover, Titel und Datum sehen und bestätigen, bevor angefragt wird.');
-      if (shown.at >= ctx.turn.startedAt) {
-        throw new ToolError('Der Nutzer hat das Cover gerade erst bekommen und noch nicht geantwortet. Frag, ob es der richtige Titel ist, und warte auf seine Antwort.');
-      }
+      const selected = ctx.turn.approved;
+      if (!selected || selected.tmdbId !== tmdbId || selected.mediaType !== mediaType)
+        throw new ToolError('Der Nutzer hat noch nicht geantwortet oder nicht eindeutig zugestimmt. Für neue Wünsche confirm_media verwenden.');
+      title = selected.title;
+      seasons = selected.seasons;
+      delete ctx.turn.approved;
     }
-    const forget = () => ctx.repo.setKv(confirmKey(ctx.user.id), JSON.stringify(shownCards(ctx).filter((c) => c.key !== key)));
     const current = ctx.repo.getUser(ctx.user.id);
     if (!current || current.status !== 'active' || current.wa_id !== ctx.user.wa_id) throw new ToolError('Nutzer nicht mehr aktiv.');
     if (seerr) {
@@ -153,7 +137,6 @@ export const requestMedia = defineTool({
           return created;
         });
         ctx.repo.logAction(ctx.user.id, null, 'request_media', { tmdbId, mediaType, title, requestId: req.id });
-        forget();
         return {
           ok: true,
           requestId: req.id,
@@ -176,7 +159,6 @@ export const requestMedia = defineTool({
         return created;
       });
       ctx.repo.logAction(ctx.user.id, null, 'request_media', { tmdbId, mediaType, title, via: 'ombi' });
-      forget();
       return { ok: true, message: res?.message ?? 'Angefragt über Ombi.' };
     }
     throw new ToolError('Kein Anfragesystem (Jellyseerr/Ombi) konfiguriert.');

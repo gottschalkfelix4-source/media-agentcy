@@ -58,6 +58,7 @@ const fake = createServer((req, res) => {
       movieFile: state.dune.hasFile ? { id: state.dune.fileId, relativePath: 'Dune.mkv', size: 4e9, quality: { quality: { name: 'Bluray-1080p' } } } : undefined,
     });
     if (p === '/radarr/api/v3/system/status') return json({ version: '5.0' });
+    if (p === '/radarr/api/v3/config/mediamanagement') return json({ recycleBin: '/trash' });
     const arrival = { id: 13, title: 'Arrival', year: 2016, tmdbId: 329865, monitored: true, hasFile: false, isAvailable: true };
     if (p === '/radarr/api/v3/movie') return json(url.searchParams.get('tmdbId') === '329865' ? [arrival] : [movie()]);
     if (p === '/radarr/api/v3/movie/12') return json(movie());
@@ -179,9 +180,9 @@ test('admin approves the user via the agent, user gets a welcome', async () => {
 test('user requests a movie: cover first, request only after confirmation, notified when available', async () => {
   script.push(
     call('search_media', { query: 'Dune' }),
-    call('confirm_media', { tmdbId: 438631, mediaType: 'movie' }),
-    call('request_media', { tmdbId: 438631, mediaType: 'movie', title: 'Dune' }), // too early, same turn
-    say('Ist das der richtige Film?'),
+    () => ({content:null, toolCalls:['confirm_media','confirm_media','request_media'].map((name,i) => ({
+      id:'media'+i, name, arguments:JSON.stringify({tmdbId:438631,mediaType:'movie',title:'Dune'}),
+    }))}),
   );
   const before = sent.length;
   await app.router.onIncoming({ waId: USER, text: 'Kannst du Dune besorgen?' });
@@ -189,19 +190,20 @@ test('user requests a movie: cover first, request only after confirmation, notif
   const [cover, question] = sent.slice(before);
   assert.equal(cover.image, 'https://image.tmdb.org/t/p/w500/dune.jpg');
   assert.match(cover.text, /\*Dune\* \(Film\)\n📅 Erschienen am 15\.09\.2021/);
-  assert.match(question.text, /richtige/);
-  assert.match(toolOutputs.request_media[0], /noch nicht geantwortet/);
+  assert.match(question.text, /Soll ich .*Dune.*anfragen\?/);
+  assert.equal(sent.slice(before).length,2,'only one cover and one question for duplicate tool calls');
   assert.ok(!calls.some((c) => c.method === 'POST' && c.path === '/seerr/api/v1/request'), 'nothing requested before the user confirmed');
   const history = app.repo.recentMessages(app.repo.getUserByWaId(USER)!.id, 3).map((m) => m.content);
   assert.match(history[1], /^🖼️ 🎬 \*Dune\*/, 'cover stored between question and answer');
 
-  script.push(call('request_media', { tmdbId: 438631, mediaType: 'movie', title: 'Dune' }), say('Dune ist angefragt!'));
+  // No further LLM round needed to interpret a direct confirmation.
   const before1 = sent.length;
   await app.router.onIncoming({ waId: USER, text: 'Ja genau' });
   await waitFor(() => sent.length > before1);
   assert.match(lastTo(USER), /angefragt/);
   assert.ok(calls.some((c) => c.method === 'POST' && c.path === '/seerr/api/v1/request'));
-  assert.match(toolOutputs.request_media.at(-1)!, /"ok":true/);
+  assert.equal(calls.filter(c => c.method === 'POST' && c.path === '/seerr/api/v1/request').length,1);
+  assert.equal(sent.length,before1+1);
 
   state.dune.status = 5;
   script.push((msgs) => {

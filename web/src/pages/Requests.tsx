@@ -1,35 +1,33 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Bot, Globe, Inbox, RefreshCw, Search } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { api, queryClient, type BotRequest } from '../api';
+import { requestState, RequestStatus } from '../components/RequestStatus';
 import { Badge, Button, Card, EmptyState, ErrorBox, Input, Loading, PageHeader, RelTime, Segmented, Select, toast, toastError } from '../components/ui';
 import { Link, setQuery, useLocation } from '../router';
 
 type Filter = 'all' | 'waiting' | 'done' | 'unverified';
-
-const state = (r: BotRequest) => !r.owner_verified ? 'unverified' : r.notified_at ? 'done' : 'waiting';
 
 export function RequestsPage() {
   const q = useQuery({ queryKey: ['requests'], queryFn: () => api<BotRequest[]>('/requests') });
   const { query } = useLocation();
   const requested = query.get('filter');
   const filter: Filter = requested === 'waiting' || requested === 'done' || requested === 'unverified' ? requested : 'all';
-  const term = query.get('q') ?? '';
-  const [search, setSearch] = useState(term);
-  useEffect(() => setSearch(term), [term]);
+  const search = query.get('q') ?? '';
   const items = useMemo(() => {
     const s = search.trim().toLowerCase();
     return (q.data ?? [])
-      .filter((r) => filter === 'all' || state(r) === filter)
-      .filter((r) => !s || `${r.title} ${r.user_name ?? ''}`.toLowerCase().includes(s));
+      .filter((r) => filter === 'all' || requestState(r) === filter)
+      .filter((r) => !s || [r.title, r.user_name, r.source === 'seerr' ? 'Jellyseerr' : 'Ombi', r.hold_reason]
+        .join(' ').toLowerCase().includes(s));
   }, [q.data, filter, search]);
-  const waiting = (q.data ?? []).filter(r => state(r) === 'waiting').length;
-  const unverified = (q.data ?? []).filter(r => state(r) === 'unverified').length;
+  const waiting = (q.data ?? []).filter(r => requestState(r) === 'waiting').length;
+  const unverified = (q.data ?? []).filter(r => requestState(r) === 'unverified').length;
   const filters = [
     { value: 'all', label: `Alle ${q.data?.length ?? ''}` },
-    { value: 'waiting', label: `Wartet ${waiting}` },
+    { value: 'waiting', label: `Offen ${waiting}` },
     { value: 'done', label: 'Verfügbar' },
-    { value: 'unverified', label: `Ungeklärt ${unverified}` },
+    { value: 'unverified', label: `Kein Versand ${unverified}` },
   ] satisfies { value: Filter; label: string }[];
   const changeFilter = (value: string) => setQuery({ filter: value === 'all' ? null : value });
   const sync = useMutation({
@@ -44,7 +42,7 @@ export function RequestsPage() {
         r.errors.length ? 'info' : 'ok',
       );
       for (const e of r.errors) toastError(new Error(e));
-      void queryClient.invalidateQueries({ queryKey: ['requests'] });
+      for (const key of ['requests', 'user', 'overview', 'operations']) void queryClient.invalidateQueries({ queryKey: [key] });
     },
     onError: toastError,
   });
@@ -53,10 +51,10 @@ export function RequestsPage() {
     <>
       <PageHeader
         title="Anfragen"
-        subtitle="Webanfragen benötigen eine eindeutige Jellyseerr-ID oder einen eigenen Ombi-Benutzernamen. Bei ungeklärter Zuordnung bleibt der Versand gesperrt."
+        subtitle="Unter „Kein Versand“ siehst du, warum der Bot eine Anfrage zurückhält."
         actions={
           <Button variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={sync.isPending} onClick={() => sync.mutate()}>
-            Jetzt abgleichen
+            Webanfragen abgleichen
           </Button>
         }
       />
@@ -69,7 +67,8 @@ export function RequestsPage() {
         </Select>
         <div className="relative ml-auto w-full sm:w-64">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" />
-          <Input placeholder="Titel oder Nutzer …" className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Input type="search" aria-label="Anfragen durchsuchen" placeholder="Titel, Nutzer, Dienst oder Grund" className="pl-9"
+            value={search} onChange={(e) => setQuery({ q: e.target.value })} />
         </div>
       </div>
       {q.isError && <ErrorBox error={q.error} />}
@@ -77,7 +76,9 @@ export function RequestsPage() {
         {q.isPending ? (
           <Loading />
         ) : items.length === 0 ? (
-          <EmptyState icon={<Inbox className="size-6" />} title="Keine Anfragen" />
+          <EmptyState icon={<Inbox className="size-6" />} title={search || filter !== 'all' ? 'Keine passenden Anfragen' : 'Keine Anfragen'}>
+            {(search || filter !== 'all') && <Button variant="secondary" onClick={() => setQuery({ q: null, filter: null })}>Filter zurücksetzen</Button>}
+          </EmptyState>
         ) : (
           <>
           <ul className="divide-y divide-line md:hidden">
@@ -85,7 +86,7 @@ export function RequestsPage() {
               <div className="flex items-start justify-between gap-2">
                 {r.tmdb_id ? <a href={'https://www.themoviedb.org/'+r.media_type+'/'+r.tmdb_id} rel="noreferrer" target="_blank" className="break-words font-medium">{r.title}</a>
                   : <strong>{r.title}</strong>}
-                <span className={'text-xs ' + (state(r) === 'done' ? 'text-ok' : 'text-warn')}>{!r.owner_verified ? 'Ungeklärt' : r.notified_at ? 'Verfügbar' : 'Wartet'}</span>
+                <RequestStatus request={r} />
               </div>
               <p className="text-xs text-fg-3">{r.media_type==='movie'?'Film':'Serie'} · {r.source==='seerr'?'Jellyseerr':'Ombi'} · {r.via==='web'?'Webseite':'Bot'}</p>
               <div className="flex items-center justify-between gap-2 text-[13px]">
@@ -134,13 +135,7 @@ export function RequestsPage() {
                       </span>
                     </td>
                     <td className="px-2 py-2.5">
-                      {!r.owner_verified ? <Badge tone="warn" title="Zuordnung ungeklärt, kein Versand">Ungeklärt</Badge> : r.notified_at ? (
-                        <Badge tone="ok">
-                          Verfügbar
-                        </Badge>
-                      ) : (
-                        <Badge tone="warn">Wartet</Badge>
-                      )}
+                      <RequestStatus request={r} />
                     </td>
                     <td className="px-4 py-2.5 text-right text-xs text-fg-3">
                       <RelTime value={r.created_at} />
